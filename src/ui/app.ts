@@ -8,11 +8,11 @@ import { capNums } from '../sim/market';
 import { esc, badge, money, icon, nbaLogo } from './h';
 import { saveWorld, loadWorld } from './save';
 import { tradeStatus } from '../sim/trade';
-import { renderScreen, openPlayer, openBox, openTeam, screenActions } from './screens';
+import { renderScreen, openPlayer, openBox, openTeam, screenActions, marketSummaryModal } from './screens';
 import { renderMenu, menuActions } from './menu';
 import { renderLive, startLive, liveActions, type LiveState } from './live';
 
-export type Screen = 'home' | 'roster' | 'rotation' | 'schedule' | 'standings' | 'stats' | 'playoffs' | 'trade' | 'fa' | 'draft' | 'finances' | 'career' | 'league' | 'news' | 'history';
+export type Screen = 'home' | 'roster' | 'rotation' | 'schedule' | 'standings' | 'stats' | 'playoffs' | 'trade' | 'fa' | 'draft' | 'finances' | 'career' | 'league' | 'news' | 'moves' | 'history';
 export const S = {
   w: null as World | null,
   screen: 'home' as Screen,
@@ -30,7 +30,7 @@ const app = () => document.getElementById('app')!;
 // ---------- avisos y modales ----------
 export function toast(msg: string, bad = false) {
   const el = document.createElement('div'); el.className = 't' + (bad ? ' bad' : ''); el.innerHTML = msg;
-  document.getElementById('toast')!.appendChild(el); setTimeout(() => el.remove(), bad ? 4200 : 2800);
+  const box = document.getElementById('toast')!; box.appendChild(el); while (box.children.length > 2) box.firstElementChild!.remove(); setTimeout(() => el.remove(), bad ? 4200 : 2800);
 }
 export function modal(html: string, cls = '') {
   document.getElementById('modal')!.innerHTML = `<div class="ov" data-a="closeModalBg"><div class="box ${cls}" data-stop="1">${html}</div></div>`;
@@ -63,7 +63,7 @@ const NAV: [Screen, string, string][] = [
   ['home', 'Inicio', 'home'], ['roster', 'Plantel', 'roster'], ['rotation', 'Rotación y tácticas', 'rot'], ['schedule', 'Calendario', 'cal'],
   ['standings', 'Clasificación', 'table'], ['playoffs', 'Playoffs', 'po'], ['stats', 'Estadísticas', 'stats'],
   ['trade', 'Traspasos', 'trade'], ['fa', 'Agentes libres', 'fa'], ['draft', 'Draft', 'draft'], ['finances', 'Finanzas', 'fin'],
-  ['career', 'Directiva y carrera', 'board'], ['league', 'Equipos', 'league'], ['news', 'Noticias', 'news'], ['history', 'Historia y premios', 'table'],
+  ['career', 'Directiva y carrera', 'board'], ['league', 'Equipos', 'league'], ['news', 'Noticias', 'news'], ['moves', 'Mercado', 'trade'], ['history', 'Historia y premios', 'table'],
 ];
 function sidebar() {
   const c = C(); const sim = c.sim;
@@ -160,7 +160,7 @@ function afterPhaseChange(ph0: string) {
   if (ph === 'resign') { S.screen = 'draft'; S.ui.faTab = 'resign'; toast('🧢 Terminó el draft. Revisa las elecciones y sigue con las renovaciones.'); }
   if (ph === 'fa') { S.screen = 'fa'; S.ui.faTab = 'market'; }
   if (ph === 'preseason') { toast('🏁 Cerró la agencia libre. Ajusta tu rotación y arranca la temporada.'); }
-  if (ph === 'regular' && ph0 === 'preseason') { toast(`🏀 ¡Comienza la temporada ${seasonLabel(w.s.year)}!`); S.screen = 'home'; }
+  if (ph === 'regular' && ph0 === 'preseason') { toast(`🏀 ¡Comienza la temporada ${seasonLabel(w.s.year)}!`); S.screen = 'home'; queueModal(() => marketSummaryModal(w.s.year)); }
 }
 
 /** Simula pasos hasta que se cumpla la condición (o haga falta una decisión) */
@@ -255,7 +255,7 @@ const actions: Record<string, Act> = {
   simOffseason: async () => {
     if (S.busy) return; const w = W(); S.busy = true; S.progress = 'Temporada baja'; render();
     try { let n = 0; while (w.s.phase !== 'regular' && n++ < 80) { advanceAuto(w); if (n % 4 === 0) await sleep(0); } } finally { S.busy = false; }
-    toast(`🏀 ¡Comienza la temporada ${seasonLabel(w.s.year)}!`); S.screen = 'home'; render();
+    toast(`🏀 ¡Comienza la temporada ${seasonLabel(w.s.year)}!`); S.screen = 'home'; render(); queueModal(() => marketSummaryModal(w.s.year));
   },
   simToDay: d => { const target = +d.day!; return simUntil(w2 => w2.s.day >= target || w2.s.phase !== 'regular', 'Simulando'); },
   quickSim: d => { closeModal(); const w = W(); const g = w.s.games.find(x => x.id === +d.g!)!; const r = w.newMatch(g).simulate(); finishGame(g, r); },

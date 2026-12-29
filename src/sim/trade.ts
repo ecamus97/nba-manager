@@ -102,7 +102,7 @@ export function release(w: World, p: Player): string {
   const owed = p.contract ? p.contract.sal.slice(Math.max(0, y - p.contract.start)).reduce((s, x) => s + x, 0) : 0;
   const T = w.s.teams[team];
   T.cash -= owed; T.fin['Contratos cortados'] = Math.round(((T.fin['Contratos cortados'] || 0) - owed) * 10) / 10;
-  p.team = null; p.contract = null; p.bird = 0; T.starters = T.starters?.filter(id => id !== p.id) ?? null;
+  p.last = team; p.team = null; p.contract = null; p.bird = 0; T.starters = T.starters?.filter(id => id !== p.id) ?? null;
   if (T.starters && T.starters.length !== 5) T.starters = null;
   if (T.mins) delete T.mins[p.id];
   w.news(`✂️ ${TEAM[team].abbr} corta a ${fullName(p)}${owed > 0.5 ? ` (paga ${owed.toFixed(1)} M$ de lo que le queda)` : ''}.`, 'fa', team);

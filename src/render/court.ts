@@ -54,7 +54,8 @@ export class Court {
 
   setLineups(l: number[][]) {
     this.lineups = l.map(x => x.slice());
-    for (let t = 0; t < 2; t++) for (const id of this.lineups[t]) if (!this.pos.has(id)) this.pos.set(id, { x: L / 2 + (t ? 3 : -3), y: W + 1.5 });
+    const first = this.pos.size === 0;
+    for (let t = 0; t < 2; t++) this.lineups[t].forEach((id, i) => { if (!this.pos.has(id)) this.pos.set(id, first ? { x: L / 2 - (t === 0 ? 1 : -1) * (i === 4 ? 1.5 : 6 + i * 2.5), y: W / 2 + (i === 4 ? 0 : (i - 1.5) * 8) } : { x: L / 2 + (t ? 3 : -3), y: W + 1.5 }); });
   }
 
   /** posiciones de ataque (por puesto) y la defensa pegada a su hombre */
@@ -164,6 +165,8 @@ export class Court {
       }
       default: {
         const keep = new Map(cur);
+        // en un cambio, el que entra toma el lugar del que sale
+        if (e.kind === 'sub' && e.pid != null && e.pid2 != null) { const spot = cur.get(e.pid2); if (spot) keep.set(e.pid, { ...spot }); }
         for (const ids of this.lineups) for (const id of ids) if (!keep.has(id)) keep.set(id, { x: L / 2, y: W + 1.5 });
         st.push({ end: 1, to: keep, ball: this.holder != null ? hold(this.holder) : fly({ ...this.ball }, { ...this.ball }, 0) });
       }

@@ -34,7 +34,7 @@ export function renderScreen(sc: Screen): string {
     case 'home': return home(); case 'roster': return roster(); case 'rotation': return rotation(); case 'schedule': return schedule();
     case 'standings': return standings(); case 'stats': return stats(); case 'playoffs': return playoffs(); case 'trade': return trade();
     case 'fa': return fa(); case 'draft': return draft(); case 'finances': return finances(); case 'career': return careerScreen();
-    case 'league': return league(); case 'news': return newsScreen(); case 'history': return history();
+    case 'league': return league(); case 'news': return newsScreen(); case 'history': return history(); case 'moves': return movesScreen();
   }
 }
 
@@ -465,8 +465,11 @@ function lotteryScreen() {
   const byAfter = L.slice().sort((a, b) => a.after - b.after);
   const revealed = byAfter.slice(14 - shown);
   return head(`Draft ${s.year + 1}`, 'Lotería del draft', `<div class="btns">${shown < 14 ? `<button class="btn" data-a="lotNext">Revelar siguiente</button><button class="btn" data-a="lotAll">Revelar todo</button>` : ''}<button class="btn pri" data-a="startDraft">Ir al draft ▸</button></div>`)
-    + `<p class="muted">Se revelan desde la elección 14 hasta la 1. Las 4 primeras se sortean; el resto va en orden inverso al récord.</p>
-    <div class="lotto">${byAfter.map(x => { const vis = revealed.includes(x); const jump = x.before - x.after; return `<div class="ball" style="${vis ? `background:linear-gradient(140deg,${T(x.team).c1},#0c1018)` : 'opacity:.45'};${W0.follows(x.team) && vis ? 'outline:3px solid var(--acc)' : ''}"><div class="lab">Elección</div><div class="n">${x.after}</div>${vis ? `${badge(x.team, 54)}<div class="cond" style="font-size:16px;margin-top:6px">${esc(T(x.team).name)}</div><div class="small ${jump > 0 ? 'up' : jump < 0 ? 'down' : 'muted'}">${jump > 0 ? `▲ subió ${jump}` : jump < 0 ? `▼ bajó ${-jump}` : '='} (era ${x.before}.º)</div>` : '<div style="font-size:40px;margin:10px 0">❔</div>'}</div>`; }).join('')}</div>`;
+    + `<p class="muted">La lotería es solo para los 14 equipos que no fueron a playoffs: se revelan de la 14 a la 1 (las 4 primeras se sortean, el resto va por récord). Más abajo está el resto del orden del draft.</p>
+    <div class="lotto">${byAfter.map(x => { const vis = revealed.includes(x); const jump = x.before - x.after; return `<div class="ball" style="${vis ? `background:linear-gradient(140deg,${T(x.team).c1},#0c1018)` : 'opacity:.45'};${W0.follows(x.team) && vis ? 'outline:3px solid var(--acc)' : ''}"><div class="lab">Elección</div><div class="n">${x.after}</div>${vis ? `${badge(x.team, 54)}<div class="cond" style="font-size:16px;margin-top:6px">${esc(T(x.team).name)}</div><div class="small ${jump > 0 ? 'up' : jump < 0 ? 'down' : 'muted'}">${jump > 0 ? `▲ subió ${jump}` : jump < 0 ? `▼ bajó ${-jump}` : '='} (era ${x.before}.º)</div>` : '<div style="font-size:40px;margin:10px 0">❔</div>'}</div>`; }).join('')}</div>`
+    + (() => { const d = s.draft ?? []; const chip = (sl: typeof d[number]) => `<div class="pk" style="${W0.follows(sl.team) ? 'border-color:var(--c2)' : ''}"><div class="row" style="gap:6px"><b>${sl.pk}</b>${badge(sl.team, 22)}<span>${T(sl.team).abbr}</span></div><div class="tiny muted" style="margin-top:4px">${sl.orig !== sl.team ? `vía ${T(sl.orig).abbr}` : `${s.teams[sl.orig].w}-${s.teams[sl.orig].l}`}</div></div>`;
+      return `<div class="card" style="margin-top:16px"><h3>Elecciones 15 a 30 · equipos que fueron a playoffs (peor récord primero)</h3><div class="pickstrip" style="flex-wrap:wrap">${d.filter(x => x.pk > 14 && x.pk <= 30).map(chip).join('')}</div></div>
+        <div class="card" style="margin-top:14px"><h3>Segunda ronda · 31 a 60 (por récord, sin lotería)</h3><div class="pickstrip" style="flex-wrap:wrap">${d.filter(x => x.pk > 30).map(chip).join('')}</div></div>`; })();
 }
 
 // ======================= FINANZAS =======================
@@ -547,6 +550,54 @@ function history() {
   return head('Historia', 'Campeones y premios') + (years.length ? `<div class="grid g2">${years.map(y => { const a = A[y]; return `<div class="card"><div class="ttl">${a.champ ? badge(a.champ, 40) : ''}<div><div class="lab">${seasonLabel(y)}</div><div class="cond" style="font-size:20px">${a.champ ? `🏆 ${esc(T(a.champ).city)} ${esc(T(a.champ).name)}` : 'En curso'}</div>${a.runner ? `<div class="muted tiny">Finalista: ${esc(T(a.runner).name)}</div>` : ''}</div></div>
     ${[['MVP', a.mvp], ['MVP de las Finales', a.fmvp], ['Defensor del Año', a.dpoy], ['Novato del Año', a.roy], ['Sexto Hombre', a.smoy], ['Mayor Progreso', a.mip]].map(([l, id]) => `<div class="row small" style="padding:3px 0"><span class="lab" style="width:140px">${l}</span>${nm(id as number | undefined)}</div>`).join('')}
     ${a.allNba ? `<div class="small" style="margin-top:6px"><span class="lab">All-NBA 1.er equipo</span><br>${a.allNba[0].map(id => nm(id)).join(' · ')}</div>` : ''}</div>`; }).join('')}</div>` : '<div class="card empty">Todavía no termina ninguna temporada.</div>');
+}
+
+// ======================= MERCADO (resumen de movimientos) =======================
+function marketLists(y: number, win: 'all' | 'off' | 'in') {
+  const s = w().s; const ok = (m: { y: number; off: boolean }) => m.y === y && (win === 'all' || (win === 'off') === m.off);
+  const alive = new Set(s.players.filter(p => !p.retired).map(p => p.id));
+  const moves = (s.moves ?? []).filter(m => ok(m) && alive.has(m.pid));
+  const fa = moves.filter(m => m.k === 'fa' && m.from !== m.to).sort((a, b) => b.ovr - a.ovr);
+  const re = moves.filter(m => m.k === 'resign').sort((a, b) => b.ovr - a.ovr);
+  const tr = (s.trades ?? []).filter(ok).sort((a, b) => b.val - a.val);
+  return { fa, re, tr };
+}
+const teamTag = (id: string | null) => id ? `<span class="row" style="gap:5px;display:inline-flex">${badge(id, 20)}${T(id).abbr}</span>` : '<span class="muted small">Sin equipo</span>';
+function moveRow(m: NonNullable<ReturnType<typeof W>['s']['moves']>[number], showFrom = true) {
+  const p = w().s.players.find(x => x.id === m.pid);
+  return `<tr><td>${ovr(m.ovr)}</td><td>${p ? pname(p) : `<b>${esc(m.n)}</b>`}<div class="tiny muted">${POS_NAME[m.pos as keyof typeof POS_NAME] ?? m.pos} · ${m.age} años${p?.retired || !p ? ' · retirado' : ''}</div></td>${showFrom ? `<td>${teamTag(m.from)}</td><td class="muted">→</td>` : ''}<td>${teamTag(m.to)}</td><td class="n">${money(m.sal)} × ${m.yrs}</td></tr>`;
+}
+function tradeRow(t: NonNullable<ReturnType<typeof W>['s']['trades']>[number]) {
+  return `<div class="card flat" style="padding:12px;margin-bottom:8px"><div class="row" style="gap:14px;align-items:flex-start"><div class="grow"><div class="row" style="gap:6px">${badge(t.a, 24)}<b>${esc(T(t.a).name)}</b> <span class="muted small">recibe</span></div><div class="small" style="margin-top:4px">${t.aGets.map(esc).join(' · ')}</div></div><div style="font-size:22px;padding-top:6px">⇄</div><div class="grow"><div class="row" style="gap:6px">${badge(t.b, 24)}<b>${esc(T(t.b).name)}</b> <span class="muted small">recibe</span></div><div class="small" style="margin-top:4px">${t.bGets.map(esc).join(' · ')}</div></div></div>${t.off ? '' : `<div class="tiny muted" style="margin-top:6px">${dayLabel(t.y, t.day)}</div>`}</div>`;
+}
+export function marketSummaryModal(y: number) {
+  const { fa, re, tr } = marketLists(y, 'off');
+  const W0 = w(); const dr = (W0.s.draft ?? W0.s.lastDraft ?? []).filter(sl => sl.pid).slice(0, 5);
+  modal(`<div class="lab">Temporada baja · camino a ${seasonLabel(y)}</div><h2 style="font-size:30px;margin-bottom:14px">Resumen del mercado</h2>
+    <div class="grid g2">
+      <div class="card flat"><h3>Agentes libres que cambiaron de equipo</h3>${fa.length ? `<table class="t"><tbody>${fa.slice(0, 10).map(m => moveRow(m)).join('')}</tbody></table>` : '<div class="muted small">Ninguno.</div>'}</div>
+      <div class="col">
+        <div class="card flat"><h3>Renovaciones destacadas</h3>${re.length ? `<table class="t"><tbody>${re.slice(0, 6).map(m => moveRow(m, false)).join('')}</tbody></table>` : '<div class="muted small">Ninguna.</div>'}</div>
+        ${dr.length ? `<div class="card flat"><h3>Top 5 del draft</h3>${dr.map(sl => { const p = W0.p(sl.pid!); return p ? `<div class="row small" style="padding:4px 0"><b class="cond" style="width:22px">${sl.pk}</b>${badge(sl.team, 20)}<span class="grow">${pname(p)}</span>${ovr(p.pot)}</div>` : ''; }).join('')}</div>` : ''}
+      </div>
+    </div>
+    <div class="card flat" style="margin-top:14px"><h3>Traspasos</h3>${tr.length ? tr.slice(0, 6).map(tradeRow).join('') : '<div class="muted small">No hubo traspasos en la temporada baja.</div>'}</div>
+    <div class="btns" style="justify-content:flex-end;margin-top:14px"><button class="btn" data-a="go" data-s="moves">Ver todos los movimientos</button><button class="btn pri" data-a="closeModal">Cerrar</button></div>`, 'wide');
+}
+function movesScreen() {
+  const W0 = w(); const s = W0.s;
+  const cur = ['regular', 'playin', 'playoffs'].includes(s.phase) ? s.year : s.year + 1;
+  const years = [...new Set([cur, ...(s.moves ?? []).map(m => m.y), ...(s.trades ?? []).map(t => t.y)])].sort((a, b) => b - a);
+  const y = S.ui.mvY && years.includes(S.ui.mvY) ? S.ui.mvY : cur;
+  const win = tabv('mvWin', 'all') as 'all' | 'off' | 'in';
+  const tab = tabv('mvTab', 'fa');
+  const { fa, re, tr } = marketLists(y, win);
+  let body = '';
+  if (tab === 'fa') body = fa.length ? `<div class="card"><table class="t"><thead><tr><th>Niv</th><th>Jugador</th><th>Venía de</th><th></th><th>Firma con</th><th class="n">Contrato</th></tr></thead><tbody>${fa.slice(0, 120).map(m => moveRow(m)).join('')}</tbody></table></div>` : '<div class="card empty">Sin fichajes de agentes libres en este período.</div>';
+  else if (tab === 'resign') body = re.length ? `<div class="card"><table class="t"><thead><tr><th>Niv</th><th>Jugador</th><th>Equipo</th><th class="n">Contrato</th></tr></thead><tbody>${re.slice(0, 120).map(m => moveRow(m, false)).join('')}</tbody></table></div>` : '<div class="card empty">Sin renovaciones en este período.</div>';
+  else body = tr.length ? tr.map(tradeRow).join('') : '<div class="card empty">Sin traspasos en este período.</div>';
+  return head('Mercado', `Movimientos ${seasonLabel(y)}`, `<select data-on="mvY">${years.map(v => `<option value="${v}" ${v === y ? 'selected' : ''}>${seasonLabel(v)}</option>`).join('')}</select>`)
+    + `<div class="row wrap" style="margin-bottom:12px">${tabs('mvTab', [['fa', `Agentes libres (${fa.length})`], ['trade', `Traspasos (${tr.length})`], ['resign', `Renovaciones (${re.length})`]], 'fa')}<div class="grow"></div>${tabs('mvWin', [['all', 'Todo'], ['off', 'Temporada baja'], ['in', 'Durante la temporada']], 'all')}</div>` + body;
 }
 
 // ======================= MODALES =======================
@@ -703,5 +754,6 @@ export const screenActions: Record<string, Act> = {
   },
   liveAny: d => { const W0 = w(); const g = W0.s.games.find(x => x.id === +d.g!)!; S.live = startLive(g, C().sim ? -1 : W0.follows(g.a) && !W0.follows(g.h) ? 1 : 0); render(); },
   jDay: d => { S.ui.jDay = +d.v!; render(); },
+  mvY: d => { S.ui.mvY = +d.value!; render(); },
 };
 void finishGame; void simUntil; void strengthRank;

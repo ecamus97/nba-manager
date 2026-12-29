@@ -11,7 +11,7 @@ import { esc, badge, ovr, textOn } from './h';
 export interface LiveState {
   g: Game; m: Match; side: number; court: Court | null;
   speed: number; paused: boolean; timer: number; seen: number;
-  feed: GEvent[]; tab: 'pbp' | 'box' | 'stats'; sel: number | null; finished: boolean; last: GEvent | null;
+  feed: GEvent[]; tab: 'pbp' | 'box' | 'stats'; sel: number | null; finished: boolean; last: GEvent | null; shownIdx: number;
   colors: [string, string];
   mount(): void;
 }
@@ -27,13 +27,14 @@ export function startLive(g: Game, side: number): LiveState {
   // táctica propia del partido (los cambios en vivo no tocan la configuración del equipo)
   for (const sd of m.s) sd.inp.tactics = { ...sd.inp.tactics };
   const h = TEAM[g.h], a = TEAM[g.a];
-  const awayColor = colorDist(h.c1, a.c1) < 120 ? (colorDist(h.c1, a.c2) > 120 ? a.c2 : '#f1f5f9') : a.c1;
+  // si los colores chocan, la visita juega de blanco (como en la NBA)
+  const awayColor = colorDist(h.c1, a.c1) < 120 ? '#f4f6fa' : a.c1;
   const L: LiveState = {
-    g, m, side, court: null, speed: 1, paused: false, timer: 0, seen: 0, feed: [], tab: 'pbp', sel: null, finished: false, last: null,
+    g, m, side, court: null, speed: 1, paused: false, timer: 0, seen: 0, feed: [], tab: 'pbp', sel: null, finished: false, last: null, shownIdx: -1,
     colors: [h.c1, awayColor],
     mount() {
       const cv = document.getElementById('court') as HTMLCanvasElement | null; if (!cv) return;
-      const nums = (t: number) => Object.fromEntries(m.s[t].inp.players.map(p => [p.id, p.num || '']));
+      const nums = (t: number) => Object.fromEntries(m.s[t].inp.players.map(p => [p.id, p.num || p.ln.slice(0, 1)]));
       const home: CourtTeam = { c1: L.colors[0], c2: h.c2, abbr: h.abbr, nums: nums(0), logo: `logos/${L.g.h}.png` };
       const away: CourtTeam = { c1: L.colors[1], c2: L.colors[1] === a.c1 ? a.c2 : a.c1, abbr: a.abbr, nums: nums(1) };
       L.court?.destroy();
@@ -64,24 +65,36 @@ function tick(L: LiveState) {
   const np = L.court?.isNewPoss(e) ?? false;
   const base = e.kind === 'shot' ? (np ? 2.8 : 1.7) : e.kind === 'to' && np ? 1.7 : (DUR[e.kind] ?? 0.8);
   const dur = base / L.speed;
-  L.court?.play(e, dur * 0.88);
-  L.feed.unshift(e); if (L.feed.length > 160) L.feed.length = 160;
-  L.last = e;
-  update(L, e);
-  if (e.kind === 'end') { finish(L); return; }
+  const anim = dur * 0.88;
+  L.court?.play(e, anim);
+  if (e.kind === 'end') { show(L, e); finish(L); return; }
+  // el marcador, el texto y el jugada a jugada cambian cuando la pelota llega (no antes del tiro)
+  const land = e.kind === 'shot' || e.kind === 'ft' ? anim * 1000 : e.kind === 'reb' ? anim * 550 : 0;
+  if (land > 30) window.setTimeout(() => { if (S.live === L) show(L, e); }, land); else show(L, e);
   // pausa automática en los finales de cuarto si el usuario lo prefiere
   schedule(L, dur * 1000);
 }
 
+/** Muestra un evento en el marcador y el jugada a jugada (en orden) */
+function show(L: LiveState, e: GEvent) {
+  const idx = L.m.events.indexOf(e);
+  if (idx <= L.shownIdx) return;
+  L.shownIdx = idx;
+  L.feed.unshift(e); if (L.feed.length > 160) L.feed.length = 160;
+  L.last = e;
+  update(L, e);
+}
 function fmtClock(s: number) { const m = Math.floor(s / 60), x = Math.floor(s % 60); return `${m}:${String(x).padStart(2, '0')}`; }
 const qName = (q: number) => (q <= 4 ? `${q}.º C` : `OT${q - 4 > 1 ? q - 4 : ''}`);
 
 function scoreboard(L: LiveState) {
   const m = L.m; const h = TEAM[L.g.h], a = TEAM[L.g.a];
+  const sc = m.done && L.finished ? m.score : (L.last?.score ?? [0, 0]);
+  const clk = L.last ? L.last.clock : 720, qq = L.last ? L.last.q : 1;
   const fouls = (i: number) => `${m.s[i].tf >= 5 ? '<b style="color:#fde047">BONUS</b> · ' : ''}Faltas ${m.s[i].tf} · TM ${m.s[i].tos}`;
-  return `<div class="side-t a" style="--ac1:${L.colors[1]};color:${textOn(L.colors[1])}"><div style="text-align:right"><div class="tn">${esc(a.name)}</div><div class="fouls">${fouls(1)}</div></div>${badge(L.g.a, 48)}<div class="score">${m.score[1]}</div></div>
-    <div class="clock"><b>${m.done ? 'FINAL' : fmtClock(m.clock)}</b><div class="small muted">${m.done ? (m.ot ? `${m.ot > 1 ? m.ot : ''}OT` : '') : qName(m.q)}</div></div>
-    <div class="side-t h" style="--hc1:${L.colors[0]};color:${textOn(L.colors[0])}"><div class="score">${m.score[0]}</div>${badge(L.g.h, 48)}<div><div class="tn">${esc(h.name)}</div><div class="fouls">${fouls(0)}</div></div></div>`;
+  return `<div class="side-t a" style="--ac1:${L.colors[1]};color:${textOn(L.colors[1])}"><div style="text-align:right"><div class="tn">${esc(a.name)}</div><div class="fouls">${fouls(1)}</div></div>${badge(L.g.a, 48)}<div class="score">${sc[1]}</div></div>
+    <div class="clock"><b>${L.finished ? 'FINAL' : fmtClock(clk)}</b><div class="small muted">${L.finished ? (m.ot ? `${m.ot > 1 ? m.ot : ''}OT` : '') : qName(qq)}</div></div>
+    <div class="side-t h" style="--hc1:${L.colors[0]};color:${textOn(L.colors[0])}"><div class="score">${sc[0]}</div>${badge(L.g.h, 48)}<div><div class="tn">${esc(h.name)}</div><div class="fouls">${fouls(0)}</div></div></div>`;
 }
 function quarters(L: LiveState) {
   const m = L.m; const q = m.quarters;
@@ -144,7 +157,7 @@ function update(L: LiveState, e: GEvent | null) {
   set('tick', e ? `<b style="color:${L.colors[e.team]}">${TEAM[e.team ? L.g.a : L.g.h].abbr}</b><span>${esc(e.text)}</span>` : '');
   if (L.tab === 'pbp' || L.seen % 4 === 0 || !e || e.kind === 'end') set('lvPanel', panelHtml(L));
   set('lineup', lineupHtml(L));
-  set('qs', quarters(L));
+  if (!e || L.seen >= L.m.events.length || e.kind === 'period' || e.kind === 'end') set('qs', quarters(L));
   if (L.side >= 0) set('tos', `${L.m.s[L.side].tos}`);
 }
 
@@ -166,7 +179,7 @@ function simRest(L: LiveState, untilQuarterEnd: boolean) {
   const m = L.m; const q0 = m.q;
   while (!m.done && (!untilQuarterEnd || m.q === q0)) m.step();
   // eventos saltados: solo los importantes al feed
-  const skipped = m.events.slice(L.seen); L.seen = m.events.length;
+  const skipped = m.events.slice(L.seen); L.seen = m.events.length; L.shownIdx = m.events.length - 1;
   for (const e of skipped) if (e.kind === 'period' || e.big || (e.kind === 'shot' && e.made)) { L.feed.unshift(e); }
   if (L.feed.length > 160) L.feed.length = 160;
   const last = skipped[skipped.length - 1] ?? L.last; L.last = last;

@@ -34,7 +34,7 @@ export function renderMenu(): string {
 }
 
 function newGame() {
-  const u = S.ui; u.newMode ??= 'career'; u.newTeam ??= ''; u.newSort ??= 'conf';
+  const u = S.ui; u.newMode ??= 'career'; u.newTeam ??= ''; u.newSort ??= 'conf'; u.newConf ??= 'all';
   let teams = TEAMS.slice();
   if (u.newSort === 'str') teams.sort((a, b) => teamStrength(b.id) - teamStrength(a.id));
   else if (u.newSort === 'weak') teams.sort((a, b) => teamStrength(a.id) - teamStrength(b.id));
@@ -55,8 +55,11 @@ function newGame() {
         <p class="muted" style="max-width:520px">No eliges equipo ni tomas decisiones: la liga avanza sola, con traspasos, draft y agencia libre manejados por la IA. Tú decides cómo verla: partido a partido (en vivo o simulado), por jornada, por semana, por mes o temporadas completas.</p>
         <div class="row wrap" style="justify-content:center;max-width:620px">${TEAMS.map(t => badge(t.id, 34)).join('')}</div></div>` : `<div class="card">
         <div class="row wrap" style="margin-bottom:12px"><div class="seg">
-          <button class="${u.newSort === 'conf' ? 'on' : ''}" data-a="newSort" data-v="conf">Por conferencia</button><button class="${u.newSort === 'str' ? 'on' : ''}" data-a="newSort" data-v="str">Más fuertes</button><button class="${u.newSort === 'weak' ? 'on' : ''}" data-a="newSort" data-v="weak">Reconstrucción</button></div></div>
-        <div class="teams">${teams.map(t => card(t.id)).join('')}</div>
+          <button class="${u.newSort === 'conf' ? 'on' : ''}" data-a="newSort" data-v="conf">Por conferencia</button><button class="${u.newSort === 'str' ? 'on' : ''}" data-a="newSort" data-v="str">Más fuertes</button><button class="${u.newSort === 'weak' ? 'on' : ''}" data-a="newSort" data-v="weak">Reconstrucción</button></div><div class="grow"></div>
+          <div class="seg">${[['all', 'Ambas conferencias'], ['E', 'Este'], ['W', 'Oeste']].map(([k, l]) => `<button class="${u.newConf === k ? 'on' : ''}" data-a="newConf" data-v="${k}">${l}</button>`).join('')}</div></div>
+        ${u.newSort === 'conf'
+          ? (['E', 'W'] as const).filter(cf => u.newConf === 'all' || u.newConf === cf).map(cf => `<div class="lab" style="margin:6px 0 8px">Conferencia ${cf === 'E' ? 'Este' : 'Oeste'}</div><div class="teams" style="margin-bottom:14px">${teams.filter(t => t.conf === cf).map(t => card(t.id)).join('')}</div>`).join('')
+          : `<div class="teams">${teams.filter(t => u.newConf === 'all' || t.conf === u.newConf).map(t => card(t.id)).join('')}</div>`}
       </div>`}
       <div class="col">
         <div class="card"><h3>Modo de juego</h3>
@@ -80,6 +83,7 @@ export const menuActions: Record<string, (d: DOMStringMap) => void> = {
   pickTeam: d => { S.ui.newTeam = d.t; render(); },
   newMode: d => { S.ui.newMode = d.v; render(); },
   newSort: d => { S.ui.newSort = d.v; render(); },
+  newConf: d => { S.ui.newConf = d.v; render(); },
   newName: d => { S.ui.newName = d.value; },
   newStart: () => { const u = S.ui; if (!u.newTeam && u.newMode !== 'sim') return; startNewGame(u.newTeam, (u.newName ?? 'Esteban Camus').trim(), u.newMode === 'sim', (Date.now() % 1e9) | 0); },
 };

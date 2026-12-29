@@ -54,6 +54,7 @@ export interface Player {
   awards: string[];
   energy: number;           // cansancio acumulado entre partidos (0-100)
   retired?: boolean;
+  last?: string;            // último equipo (para saber de dónde viene un agente libre)
 }
 
 export interface Tactics {

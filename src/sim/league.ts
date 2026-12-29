@@ -15,6 +15,9 @@ export const PHASE_NAME: Record<Phase, string> = { regular: 'Temporada regular',
 export const SEASON_DAYS = 174, ASB = [117, 122], DEADLINE = 108;
 
 export interface Awards { mvp?: number; dpoy?: number; roy?: number; smoy?: number; mip?: number; fmvp?: number; allNba?: number[][]; champ?: string; runner?: string }
+/** Movimiento de mercado (para los resúmenes): y = temporada a la que afecta; off = en la temporada baja previa */
+export interface Move { y: number; off: boolean; k: 'fa' | 'resign'; pid: number; n: string; pos: string; age: number; from: string | null; to: string; sal: number; yrs: number; ovr: number }
+export interface TradeRec { y: number; off: boolean; day: number; a: string; b: string; aGets: string[]; bGets: string[]; val: number }
 export interface FAOffer { pid: number; team: string; sal: number; years: number; day: number }
 export interface DraftSlot { pk: number; team: string; orig: string; pid?: number }
 
@@ -32,7 +35,8 @@ export interface WorldState {
   news: News[];
   fa: { day: number; offers: FAOffer[] } | null;
   ovrStart: Record<number, number>;
-  base?: number;          // nivel medio de los 150 mejores al inicio (para que la liga no se infle con los años)
+  base?: number;
+  moves?: Move[]; trades?: TradeRec[]; lastDraft?: DraftSlot[] | null;          // nivel medio de los 150 mejores al inicio (para que la liga no se infle con los años)
   career?: any;
   rng: number;
   scoutPts: number;
@@ -415,7 +419,7 @@ export class World {
       const ag = age(p, ny);
       const val = tradeValue(p, ny);
       const keep = ag <= 34 && (val > 0.5 || p.ovr >= 72) && this.rng.chance(ag >= 32 ? 0.45 : 0.7);
-      if (keep) { const ask = askingPrice(p, ny); p.contract = contractFrom(ask.sal, ask.years, ny); }
+      if (keep) { const ask = askingPrice(p, ny); p.contract = contractFrom(ask.sal, ask.years, ny); this.logMove('resign', p, p.team, p.team!, ask.sal, ask.years); }
     }
   }
   /** Renovación del usuario: acepta si la oferta llega a lo que pide (con derechos Bird puede pasarse del tope) */
@@ -424,13 +428,13 @@ export class World {
     const mood = p.mood / 100;
     if (sal < ask.sal * (0.92 - mood * 0.08)) return `${fullName(p)} pide al menos ${ask.sal.toFixed(1)} M$ por temporada.`;
     if (sal > maxSalary(p.exp, ny)) return 'Supera el salario máximo permitido.';
-    p.contract = contractFrom(sal, years, ny);
+    p.contract = contractFrom(sal, years, ny); this.logMove('resign', p, p.team, p.team!, sal, years);
     this.news(`✍️ ${TEAM[p.team!].abbr} renueva a ${fullName(p)}: ${years} años, ${sal.toFixed(1)} M$ por temporada.`, 'fa', p.team!);
     return '';
   }
   startFA() {
     const ny = this.s.year + 1;
-    for (const p of this.expiring()) { this.news_fa(p); p.team = null; p.bird = 0; p.contract = null; }
+    for (const p of this.expiring()) { this.news_fa(p); p.last = p.team!; p.team = null; p.bird = 0; p.contract = null; }
     this.s.phase = 'fa'; this.s.fa = { day: 0, offers: [] };
     void ny;
   }
@@ -495,6 +499,7 @@ export class World {
     const c = this.cap(start); const pay = this.payroll(team, start);
     if (pay + sal > c.cap && sal > minSalary(p.exp, start) + 0.01) this.s.teams[team].fin.mleUsed = 1;
     p.team = team; p.contract = contractFrom(sal, years, start); p.bird = 0; p.mood = 70;
+    this.logMove('fa', p, p.last ?? null, team, sal, years);
     if (p.ovr >= 76 || this.isUser(team)) this.news(`✍️ ${TEAM[team].city} ${TEAM[team].name} firma a ${fullName(p)} (${p.ovr}): ${years} año${years > 1 ? 's' : ''}, ${sal.toFixed(1)} M$ por temporada.`, 'fa', team);
     this.invalidate();
   }
@@ -504,7 +509,7 @@ export class World {
       const user = this.isUser(t.id);
       if (user && !includeUser) continue;
       const ros = this.roster(t.id).sort((a, b) => effOvr(a, this.s.year) - effOvr(b, this.s.year));
-      while (ros.length > 15) { const p = ros.shift()!; p.team = null; p.contract = null; if (user) this.news(`✂️ Tenías más de 15 jugadores: se cortó a ${fullName(p)}.`, 'fa', t.id); }
+      while (ros.length > 15) { const p = ros.shift()!; p.last = t.id; p.team = null; p.contract = null; if (user) this.news(`✂️ Tenías más de 15 jugadores: se cortó a ${fullName(p)}.`, 'fa', t.id); }
     }
   }
   /** Equipos con menos de 13 jugadores firman al mínimo a los mejores libres */
@@ -543,6 +548,14 @@ export class World {
     if (sc < 0) return;
     this.executeTrade(buyer, seller, send, [vet], picks, []);
   }
+  /** Ventana de mercado actual: temporada a la que afecta y si es la temporada baja */
+  marketWindow() { const inSeason = ['regular', 'playin', 'playoffs'].includes(this.s.phase); return { y: inSeason ? this.s.year : this.s.year + 1, off: !inSeason }; }
+  logMove(k: Move['k'], p: Player, from: string | null, to: string, sal: number, yrs: number) {
+    const mw = this.marketWindow();
+    const list = (this.s.moves ??= []);
+    list.push({ ...mw, k, pid: p.id, n: fullName(p), pos: p.pos, age: age(p, mw.y), from, to, sal: Math.round(sal * 10) / 10, yrs, ovr: p.ovr });
+    if (list.length > 1500) this.s.moves = list.filter(m => m.y >= this.s.year - 1);
+  }
   /** Ejecuta un traspaso (sin validar: eso lo hace quien llama) */
   executeTrade(a: string, b: string, aPlayers: Player[], bPlayers: Player[], aPicks: Pick[], bPicks: Pick[]) {
     for (const p of aPlayers) { p.team = b; p.bird = 0; }
@@ -553,6 +566,8 @@ export class World {
     A.starters = null; B.starters = null;
     const desc = (ps: Player[], ks: Pick[]) => [...ps.map(p => `${shortName(p)} (${p.ovr})`), ...ks.map(k => `pick ${k.rd === 1 ? '1.ª' : '2.ª'} ronda ${k.year}${k.orig !== a && k.orig !== b ? ` (de ${TEAM[k.orig].abbr})` : ''}`)].join(', ') || 'nada';
     this.news(`🔁 Traspaso: ${TEAM[a].abbr} recibe ${desc(bPlayers, bPicks)} · ${TEAM[b].abbr} recibe ${desc(aPlayers, aPicks)}.`, 'trade');
+    const mw = this.marketWindow();
+    (this.s.trades ??= []).push({ ...mw, day: this.s.day, a, b, aGets: desc(bPlayers, bPicks).split(', '), bGets: desc(aPlayers, aPicks).split(', '), val: Math.max(0, ...[...aPlayers, ...bPlayers].map(p => p.ovr)) });
     this.invalidate();
   }
 
@@ -583,6 +598,9 @@ export class World {
     for (const p of this.s.players) if (!p.retired) { if (p.draft?.year === ny && !p.st.gp) continue; const d = progress(p, ny, rng); deltas.push([p, d]); if (p.st.gp || p.po.gp) p.exp++; }
     this.normalize();
     for (const p of this.s.players) { if (p.team) p.bird++; p.st = emptyLine(); p.po = emptyLine(); p.inj = p.inj && p.inj.games > 30 ? { ...p.inj, games: p.inj.games - 30 } : null; p.energy = 100; }
+    if (this.s.trades) this.s.trades = this.s.trades.filter(t => t.y >= ny - 1);
+    if (this.s.moves) this.s.moves = this.s.moves.filter(m => m.y >= ny - 1);
+    this.s.lastDraft = this.s.draft;
     this.s.year = ny; this.s.day = 0; this.s.phase = 'regular'; this.s.series = []; this.s.lottery = null; this.s.draft = null; this.s.fa = null;
     for (const t of Object.values(this.s.teams)) {
       Object.assign(t, { w: 0, l: 0, hw: 0, hl: 0, cw: 0, cl: 0, dw: 0, dl: 0, streak: 0, last: '', pf: 0, pa: 0 });
