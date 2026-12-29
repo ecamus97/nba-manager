@@ -1,6 +1,6 @@
 // Pantallas de gestión (todas devuelven HTML) y sus acciones
 
-import { S, W, C, me, render, modal, closeModal, toast, todayGames, nextUserGame, userGameToday, simUntil, finishGame, type Screen } from './app';
+import { S, W, C, me, render, modal, closeModal, closeAll, toast, todayGames, nextUserGame, userGameToday, simUntil, finishGame, type Screen } from './app';
 import { startLive } from './live';
 import { TEAM, TEAMS, DIVS, type Conf } from '../data/teams';
 import { POS_NAME, ATTR_GROUPS, ATTR_NAME, POSITIONS, type Player, type Pick, type StatLine, type Game, type Tactics } from '../sim/types';
@@ -117,7 +117,29 @@ function newsCard(n: number) {
   const ns = w().s.news.slice(0, n);
   return `<div class="card"><div class="ttl"><h3>Noticias</h3><div class="grow"></div><button class="btn xs" data-a="go" data-s="news">Todas</button></div>${ns.map(newsRow).join('') || '<div class="muted">Sin noticias.</div>'}</div>`;
 }
-const newsRow = (n: { day: number; year: number; text: string; team?: string }) => `<div class="news"><span class="d">${n.day >= 0 && n.day < 260 ? dayLabel(n.year, n.day).replace(/ \d{4}$/, '') : seasonLabel(n.year)}</span>${n.team ? badge(n.team, 18) : ''}<span>${esc(n.text)}</span></div>`;
+type NewsT = ReturnType<typeof W>['s']['news'][number];
+const NEWS_KIND: Record<string, [string, string]> = { game: ['Partido', '#f97316'], trade: ['Traspaso', '#a78bfa'], fa: ['Fichaje', '#34d399'], inj: ['Lesión', '#f87171'], award: ['Premio', '#fbbf24'], board: ['Directiva', '#60a5fa'], draft: ['Draft', '#22d3ee'], info: ['Liga', '#94a3b8'] };
+const newsDate = (n: NewsT) => (!n.ph || ['regular', 'playin', 'playoffs'].includes(n.ph)) && n.day >= 0 && n.day < 260 ? dayLabel(n.year, n.day).replace(/ \d{4}$/, '') : `${PHASE_NAME[n.ph as keyof typeof PHASE_NAME] ?? ''} ${seasonLabel(n.year)}`;
+const newsTitle = (n: NewsT) => n.title ?? n.text.replace(/^[^\p{L}\d¡¿]+/u, '');
+const newsTag = (n: NewsT) => { const [l, c] = NEWS_KIND[n.kind] ?? NEWS_KIND.info; return `<span class="tag" style="background:${c}22;color:${c}">${l}</span>`; };
+const newsRow = (n: NewsT) => `<div class="news ${n.pid ? 'click' : ''}" ${n.pid ? `data-a="player" data-id="${n.pid}"` : ''}><span class="d">${newsDate(n)}</span>${n.team ? badge(n.team, 18) : ''}<span>${n.title ? `<b>${esc(n.title)}</b>` : esc(newsTitle(n))}</span></div>`;
+function newsHero(n: NewsT) {
+  const t = n.team ? T(n.team) : null;
+  return `<div class="card ${n.pid ? 'click' : ''}" ${n.pid ? `data-a="player" data-id="${n.pid}"` : ''} style="padding:0;min-height:300px;display:flex;flex-direction:column;justify-content:flex-end;background:linear-gradient(135deg, ${t?.c1 ?? '#1e293b'}, #070a10 78%)">
+    ${n.team ? `<div style="position:absolute;right:-30px;top:-20px;opacity:.22">${badge(n.team, 300)}</div>` : ''}
+    <div style="position:relative;padding:26px"><div class="row" style="gap:8px">${newsTag(n)}<span class="small" style="opacity:.8">${newsDate(n)}</span></div>
+      <h2 style="font-size:40px;line-height:1.02;margin:12px 0 10px;max-width:780px">${esc(newsTitle(n))}</h2>
+      ${n.body ? `<p style="font-size:15px;max-width:720px;opacity:.92;margin:0">${esc(n.body)}</p>` : ''}</div></div>`;
+}
+function newsTile(n: NewsT) {
+  const t = n.team ? T(n.team) : null;
+  return `<div class="card ${n.pid ? 'click' : ''}" ${n.pid ? `data-a="player" data-id="${n.pid}"` : ''} style="padding:0;display:flex;flex-direction:column">
+    <div style="height:6px;background:linear-gradient(90deg, ${t?.c1 ?? '#334155'}, ${t?.c2 ?? '#475569'})"></div>
+    <div style="padding:14px 16px;display:flex;flex-direction:column;gap:8px;flex:1">
+      <div class="row" style="gap:8px">${newsTag(n)}<span class="tiny muted grow">${newsDate(n)}</span>${n.team ? badge(n.team, 26) : ''}</div>
+      <b class="cond" style="font-size:19px;line-height:1.1">${esc(newsTitle(n))}</b>
+      ${n.body ? `<div class="small muted" style="line-height:1.45">${esc(n.body)}</div>` : ''}</div></div>`;
+}
 function todayCard() {
   const W0 = w(); const gs = todayGames(W0);
   const played = W0.s.games.filter(g => g.played && g.day === W0.s.day - 1 && ['reg'].includes(g.kind)).slice(0, 15);
@@ -542,7 +564,17 @@ function league() {
 function newsScreen() {
   const W0 = w(); const f = tabv('newsF', 'all');
   const ns = W0.s.news.filter(n => f === 'all' || (f === 'mine' ? n.team === me() : n.kind === f));
-  return head('Noticias', 'Lo último de la liga', tabs('newsF', [['all', 'Todas'], ['mine', 'Mi equipo'], ['trade', 'Traspasos'], ['fa', 'Fichajes'], ['inj', 'Lesiones'], ['award', 'Premios'], ['draft', 'Draft']], 'all')) + `<div class="card">${ns.map(newsRow).join('') || '<div class="muted">Sin noticias.</div>'}</div>`;
+  const opts: [string, string][] = [['all', 'Todas'], ...(C().sim || C().clubless ? [] : [['mine', 'Mi equipo'] as [string, string]]), ['game', 'Partidos'], ['trade', 'Traspasos'], ['fa', 'Fichajes'], ['inj', 'Lesiones'], ['award', 'Premios'], ['draft', 'Draft']];
+  if (!ns.length) return head('Noticias', 'NBA Hoy', tabs('newsF', opts, 'all')) + '<div class="card empty">Sin noticias.</div>';
+  const rich = ns.filter(n => n.title);
+  const hero = rich.slice(0, 40).find(n => n.big) ?? rich[0] ?? ns[0];
+  const side = rich.filter(n => n !== hero).slice(0, 5);
+  const tiles = rich.filter(n => n !== hero && !side.includes(n)).slice(0, 12);
+  const brief = ns.filter(n => n !== hero && !side.includes(n) && !tiles.includes(n)).slice(0, 60);
+  return head('Noticias', 'NBA Hoy', tabs('newsF', opts, 'all'))
+    + `<div class="grid g-hero">${newsHero(hero)}<div class="card"><h3>Titulares</h3>${side.map(n => `<div class="${n.pid ? 'click' : ''}" ${n.pid ? `data-a="player" data-id="${n.pid}"` : ''} style="padding:9px 0;border-bottom:1px solid var(--line)"><div class="row" style="gap:6px;margin-bottom:4px">${newsTag(n)}<span class="tiny muted grow">${newsDate(n)}</span>${n.team ? badge(n.team, 18) : ''}</div><b>${esc(newsTitle(n))}</b></div>`).join('') || '<div class="muted small">—</div>'}</div></div>`
+    + (tiles.length ? `<div class="grid g3" style="margin-top:14px">${tiles.map(newsTile).join('')}</div>` : '')
+    + (brief.length ? `<div class="card" style="margin-top:14px"><h3>Breves</h3>${brief.map(newsRow).join('')}</div>` : '');
 }
 function history() {
   const W0 = w(); const A = W0.s.awards; const years = Object.keys(A).map(Number).sort((a, b) => b - a);
@@ -686,14 +718,14 @@ function offerModal(id: number, mode: 'fa' | 'resign') {
     <div><div class="lab">Años</div><div class="seg">${[1, 2, 3, 4, 5].map(n => `<button class="${S.ui.offer.years === n ? 'on' : ''}" data-a="offerYears" data-v="${n}">${n}</button>`).join('')}</div></div></div>
     <div class="btns" style="margin-top:18px;justify-content:flex-end"><button class="btn" data-a="closeModal">Cancelar</button><button class="btn pri" data-a="offerSend">${mode === 'resign' ? 'Renovar' : 'Enviar oferta'}</button></div>`);
 }
-function prospectModal(id: number) {
+function prospectModal(id: number, replace = false) {
   const W0 = w(); const pr = W0.s.prospects.find(x => x.p.id === id); if (!pr) return;
   const v = scoutView(pr); const p = pr.p;
   modal(`<div class="row" style="gap:14px"><span class="ovr ${tier(v.pot)} big" style="font-size:22px">${v.sure ? v.pot : potTxt(v.potLo, v.potHi)}</span><div class="grow"><div class="lab">Prospecto #${pr.rank} · ${esc(pr.cls)}</div><h2>${esc(fullName(p))}</h2><div class="muted small">${POS_NAME[p.pos]} · ${age(p, W0.s.year + 1)} años · ${ht(p.ht)} · envergadura ${ht(pr.wing)} · salto ${pr.vert}" · ${ctry(p.country)} ${esc(pr.school)}</div></div></div>
     <div class="grid g3" style="margin-top:14px">${[['Nivel actual', v.sure ? String(v.ovr) : potTxt(v.ovrLo, v.ovrHi)], ['Potencial', v.sure ? String(v.pot) : potTxt(v.potLo, v.potHi)], ['Scouting', `${pr.scout} %`]].map(([l, x]) => `<div class="card flat"><div class="lab">${l}</div><div class="kpi">${x}</div></div>`).join('')}</div>
     ${pr.stats.length ? `<p class="small" style="margin-top:12px">Por 36 minutos: <b>${pr.stats[0].toFixed(1)}</b> PTS · <b>${pr.stats[1].toFixed(1)}</b> REB · <b>${pr.stats[2].toFixed(1)}</b> AST · <b>${pr.stats[3].toFixed(1)}</b> TAP · <b>${pr.stats[4].toFixed(1)}</b> ROB</p>` : ''}
     ${pr.scout >= 60 ? `<div class="grid g4" style="margin-top:10px">${ATTR_GROUPS.map(([g, ks]) => `<div><div class="lab" style="margin-bottom:6px">${g}</div>${ks.map(k => `<div class="attr"><span>${ATTR_NAME[k]}</span><b class="n">${Math.round(p.a[k] / 3) * 3}</b>${bar(p.a[k])}</div>`).join('')}</div>`).join('')}</div>` : '<p class="muted small">Con más scouting verás sus atributos.</p>'}
-    <div class="btns" style="margin-top:14px;justify-content:flex-end">${!C().sim && pr.scout < 100 ? `<button class="btn" data-a="scout" data-id="${id}" data-m="1">🔎 Informe (10 pts · te quedan ${W0.s.scoutPts})</button>` : ''}<button class="btn" data-a="closeModal">Cerrar</button></div>`, 'wide');
+    <div class="btns" style="margin-top:14px;justify-content:flex-end">${!C().sim && pr.scout < 100 ? `<button class="btn" data-a="scout" data-id="${id}" data-m="1">🔎 Informe (10 pts · te quedan ${W0.s.scoutPts})</button>` : ''}<button class="btn" data-a="closeModal">Cerrar</button></div>`, 'wide', replace);
 }
 
 // ======================= ACCIONES =======================
@@ -702,7 +734,7 @@ export const screenActions: Record<string, Act> = {
   tab: d => { S.ui[d.k!] = d.v; render(); },
   sort: d => { S.ui[d.k!] = d.v; render(); },
   statTeam: d => { S.ui.statTeam = d.value; render(); },
-  cut: d => { const p = w().p(+d.id!); if (S.ui.cutArm !== p.id) { S.ui.cutArm = p.id; toast(`Vuelve a apretar “Cortar” para confirmar: ${esc(fullName(p))} (se paga lo que le queda de contrato).`); setTimeout(() => { if (S.ui.cutArm === p.id) S.ui.cutArm = null; }, 4000); return; } S.ui.cutArm = null; const e = release(w(), p); if (e) toast(e, true); else { closeModal(); toast(`✂️ ${esc(fullName(p))} fue cortado.`); } render(); },
+  cut: d => { const p = w().p(+d.id!); if (S.ui.cutArm !== p.id) { S.ui.cutArm = p.id; toast(`Vuelve a apretar “Cortar” para confirmar: ${esc(fullName(p))} (se paga lo que le queda de contrato).`); setTimeout(() => { if (S.ui.cutArm === p.id) S.ui.cutArm = null; }, 4000); return; } S.ui.cutArm = null; const e = release(w(), p); if (e) toast(e, true); else { closeAll(); toast(`✂️ ${esc(fullName(p))} fue cortado.`); } render(); },
   setStarter: d => {
     const W0 = w(); const TS = W0.s.teams[me()]; const av = W0.available(me()); const auto = autoRotation(av, 9 + Math.round(TS.coachRating));
     const cur = (TS.starters && TS.starters.length === 5 && TS.starters.every(id => av.some(p => p.id === id)) ? TS.starters : auto.starters).slice();
@@ -724,8 +756,8 @@ export const screenActions: Record<string, Act> = {
   trClear: () => { S.ui.tr = { ...S.ui.tr, give: [], get: [], giveK: [], getK: [] }; render(); },
   trAsk: () => { const o = buildOffer(); if (!o.get.length && !o.getK.length) { toast('Primero marca qué quieres recibir.', true); return; } const r = aiAsk(w(), o); if (!r) { toast(`${esc(T(o.them).name)} no encuentra un trato que le sirva con tu plantel.`, true); return; } S.ui.tr.give = r.give.map(p => p.id); S.ui.tr.giveK = r.giveK.map(pickKey); toast(`${esc(T(o.them).name)} propone esto. Revísalo y aprieta “Proponer traspaso”.`); render(); },
   trDo: () => { const o = buildOffer(); const e = doTrade(w(), o); if (e) { toast(esc(e), true); return; } toast('🔁 ¡Traspaso realizado!'); S.ui.tr = { them: o.them, give: [], get: [], giveK: [], getK: [] }; render(); },
-  tradeWith: d => { S.ui.tr = { them: d.t, give: [], get: [], giveK: [], getK: [] }; S.screen = 'trade'; closeModal(); render(); },
-  tradeFor: d => { const p = w().p(+d.id!); S.ui.tr = { them: p.team, give: [], get: [p.id], giveK: [], getK: [] }; S.screen = 'trade'; closeModal(); render(); },
+  tradeWith: d => { S.ui.tr = { them: d.t, give: [], get: [], giveK: [], getK: [] }; S.screen = 'trade'; closeAll(); render(); },
+  tradeFor: d => { const p = w().p(+d.id!); S.ui.tr = { them: p.team, give: [], get: [p.id], giveK: [], getK: [] }; S.screen = 'trade'; closeAll(); render(); },
   offerModal: d => offerModal(+d.id!, d.mode as 'fa' | 'resign'),
   offerSal: d => { S.ui.offer.sal = +d.value!; },
   offerYears: d => { S.ui.offer.years = +d.v!; const el = document.querySelector('#modal .seg'); el?.querySelectorAll('button').forEach(b => b.classList.toggle('on', b.dataset.v === d.v)); },
@@ -737,7 +769,7 @@ export const screenActions: Record<string, Act> = {
   },
   offerCancel: d => { const fa = w().s.fa; if (fa) fa.offers = fa.offers.filter(o => !(o.pid === +d.id! && o.team === me())); render(); },
   signNow: d => { const p = w().p(+d.id!); const e = signNow(w(), me(), p); if (e) toast(esc(e), true); else { closeModal(); toast(`✍️ Fichaste a ${esc(fullName(p))}.`); } render(); },
-  scout: d => { const e = scout(w(), +d.id!); if (e) toast(esc(e), true); if (d.m) prospectModal(+d.id!); else render(); },
+  scout: d => { const e = scout(w(), +d.id!); if (e) toast(esc(e), true); if (d.m) prospectModal(+d.id!, true); else render(); },
   prospect: d => prospectModal(+d.id!),
   draftPick: d => { const W0 = w(); const r = W0.makePick(+d.id!); if (r) toast(`🧢 Elegiste a ${esc(fullName(r.pr.p))} con el pick ${r.slot.pk}.`); render(); },
   draftOne: () => { const W0 = w(); if (W0.s.draft && W0.s.draftPos < W0.s.draft.length) W0.makePick(); render(); },

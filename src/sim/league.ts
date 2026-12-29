@@ -60,8 +60,8 @@ export class World {
   save(): WorldState { this.s.rng = this.rng.s; return this.s; }
   p(id: number) { return this.pmap.get(id)!; }
 
-  news(text: string, kind: News['kind'] = 'info', team?: string) {
-    this.s.news.unshift({ day: this.s.day, year: this.s.year, text, kind, team });
+  news(text: string, kind: News['kind'] = 'info', team?: string, extra: { title?: string; body?: string; pid?: number; big?: boolean } = {}) {
+    this.s.news.unshift({ day: this.s.day, year: this.s.year, text, kind, team, ph: this.s.phase, ...extra });
     if (this.s.news.length > 300) this.s.news.length = 300;
   }
 
@@ -178,11 +178,21 @@ export class World {
       if (p.team === g.a && line.pts > topA[1]) topA = [pid, line.pts];
     }
     g.top = [topH[0], topH[1], topA[0], topA[1]];
+    // actuaciones históricas
+    if (g.kind !== 'playin') for (const [pid, l] of r.box) {
+      const p = this.pmap.get(pid); if (!p || !l.gp) continue;
+      const reb = l.oreb + l.dreb, td = l.pts >= 10 && reb >= 10 && l.ast >= 10;
+      const opp = p.team === g.h ? g.a : g.h; const won = (p.team === g.h) === (g.hs > g.as);
+      const big = l.pts >= 45 || (td && l.pts >= 25) || (l.pts >= 30 && reb >= 20) || (this.follows(p.team!) && l.pts >= 38);
+      if (!big) continue;
+      const line = `${l.pts} puntos, ${reb} rebotes y ${l.ast} asistencias (${l.fgm}/${l.fga} de campo${l.tpa ? `, ${l.tpm}/${l.tpa} en triples` : ''})`;
+      this.news(`🌟 ${fullName(p)}: ${l.pts} puntos ante ${TEAM[opp].name}.`, 'game', p.team!, { title: l.pts >= 50 ? `¡${l.pts} puntos de ${fullName(p)}!` : td ? `Triple-doble de ${fullName(p)}` : `Exhibición de ${fullName(p)} ante ${TEAM[opp].name}`, body: `${fullName(p)} firmó ${line} en ${won ? 'la victoria' : 'la derrota'} de los ${TEAM[p.team!].name} ${p.team === g.h ? g.hs : g.as}-${p.team === g.h ? g.as : g.hs} contra ${TEAM[opp].name}${po ? ' en los playoffs' : ''}.`, pid, big: l.pts >= 50 || po });
+    }
     if (keepBox) { g.box = box; g.q = r.quarters.map(x => x.slice()); }
     for (const inj of r.injuries) {
       const p = this.pmap.get(inj.pid); if (!p) continue;
       p.inj = { games: inj.games, what: inj.what };
-      if (inj.games >= 10 && (p.ovr >= 78 || this.isUser(p.team!))) this.news(`🚑 ${fullName(p)} (${TEAM[p.team!].abbr}) estará fuera unos ${inj.games} partidos: ${inj.what}.`, 'inj', p.team!);
+      if (inj.games >= 10 && (p.ovr >= 78 || this.isUser(p.team!))) this.news(`🚑 ${fullName(p)} (${TEAM[p.team!].abbr}) estará fuera unos ${inj.games} partidos: ${inj.what}.`, 'inj', p.team!, { title: `${fullName(p)}, baja por ${inj.games} partidos`, body: `Los ${TEAM[p.team!].name} pierden a ${fullName(p)} (${p.ovr}) por ${inj.what}. ${inj.games >= 40 ? 'Una lesión larga que puede cambiar su temporada.' : inj.games >= 20 ? 'Se perderá varias semanas.' : 'Volvería en un par de semanas.'}${p.st.gp ? ` Promediaba ${(p.st.pts / p.st.gp).toFixed(1)} puntos.` : ''}`, pid: p.id, big: p.ovr >= 85 });
     }
     gameFinances(this, g.h, g.a, po);
     if (this.s.career && !this.s.career.clubless && (g.h === this.s.career.team || g.a === this.s.career.team) && reg) careerAfterGame(this, (g.h === this.s.career.team) === homeWin);
@@ -198,6 +208,9 @@ export class World {
       H.pf += g.hs; H.pa += g.as; A.pf += g.as; A.pa += g.hs;
       // hinchas y entusiasmo
       W.hype = Math.min(100, W.hype + 0.4); L.hype = Math.max(5, L.hype - 0.3);
+      const wid = homeWin ? g.h : g.a, lid = homeWin ? g.a : g.h;
+      if ([8, 11, 14, 17, 20].includes(W.streak)) this.news(`🔥 ${TEAM[wid].name}: ${W.streak} victorias seguidas.`, 'game', wid, { title: `${TEAM[wid].city} ${TEAM[wid].name} no para: ${W.streak} triunfos al hilo`, body: `Con el ${homeWin ? g.hs : g.as}-${homeWin ? g.as : g.hs} ante ${TEAM[lid].name}, los ${TEAM[wid].name} (${W.w}-${W.l}) estiran la mejor racha${W.streak >= 14 ? ' de la temporada' : ''}.`, big: W.streak >= 11 });
+      if ([-8, -12, -16].includes(L.streak)) this.news(`🧊 ${TEAM[lid].name}: ${-L.streak} derrotas seguidas.`, 'game', lid, { title: `Crisis en ${TEAM[lid].city}: ${-L.streak} derrotas consecutivas`, body: `Los ${TEAM[lid].name} (${L.w}-${L.l}) cayeron otra vez, ahora ante ${TEAM[wid].name}. La presión crece.` });
     }
     this.invalidate();
   }
@@ -225,6 +238,8 @@ export class World {
       if (this.s.day === DEADLINE - 7) this.news(`⏳ Falta una semana para la fecha límite de traspasos (${dayLabel(this.s.year, DEADLINE)}).`, 'trade');
       if (this.s.day === DEADLINE) this.news('⏰ Hoy cerró el mercado de traspasos (trade deadline). Reabre después de los playoffs.', 'trade');
       if (this.s.day === ASB[0]) this.news('⭐ Fin de semana del All-Star: la liga descansa unos días.', 'info');
+      if (this.s.day > 0 && this.s.day % 14 === 0) this.powerRanking();
+      if (this.s.day > 20 && this.s.day % 30 === 25) this.mvpRace();
     }
     this.s.day++;
   }
@@ -298,7 +313,8 @@ export class World {
       sr.winner = sr.wHi === 4 ? sr.hi : sr.lo;
       const loser = sr.winner === sr.hi ? sr.lo : sr.hi;
       const rn = ['', 'primera ronda', 'semifinales de conferencia', 'final de conferencia', 'Finales de la NBA'][sr.round];
-      this.news(`${sr.round === 4 ? '🏆' : '✅'} ${TEAM[sr.winner].city} ${TEAM[sr.winner].name} ${sr.round === 4 ? 'es campeón de la NBA' : 'gana la serie'} ${Math.max(sr.wHi, sr.wLo)}-${Math.min(sr.wHi, sr.wLo)} ante ${TEAM[loser].name}${sr.round < 4 ? ` (${rn})` : ''}.`, 'game', sr.winner);
+      const res = `${Math.max(sr.wHi, sr.wLo)}-${Math.min(sr.wHi, sr.wLo)}`;
+      this.news(`${sr.round === 4 ? '🏆' : '✅'} ${TEAM[sr.winner].city} ${TEAM[sr.winner].name} ${sr.round === 4 ? 'es campeón de la NBA' : 'gana la serie'} ${res} ante ${TEAM[loser].name}${sr.round < 4 ? ` (${rn})` : ''}.`, 'game', sr.winner, { title: sr.round === 4 ? `¡${TEAM[sr.winner].city} ${TEAM[sr.winner].name}, campeones de la NBA!` : `${TEAM[sr.winner].name} elimina a ${TEAM[loser].name} (${res})`, body: sr.round === 4 ? `Los ${TEAM[sr.winner].name} vencieron ${res} a ${TEAM[loser].name} en las Finales y levantan el trofeo Larry O'Brien.` : `Los ${TEAM[sr.winner].name} avanzan ${sr.round === 3 ? 'a las Finales de la NBA' : 'de ronda'} tras ganar ${res} la ${rn}.${(sr.winner === sr.lo && sr.loSeed - sr.hiSeed >= 3) ? ' ¡Batacazo!' : ''}`, big: sr.round >= 3 });
       this.nextRound();
     } else this.scheduleSeriesGame(sr);
   }
@@ -346,9 +362,17 @@ export class World {
     A.dpoy = by(p => (p.st.stl * 2.5 + p.st.blk * 2.5 + p.st.dreb * 0.5) / p.st.gp + (p.a.inD + p.a.perD) / 12 + pct(this.s.teams[p.team!]) * 6)[0]?.id;
     A.roy = by(p => this.awardScore(p, p.st), elig.filter(p => p.exp === 0))[0]?.id;
     A.smoy = by(p => (p.st.pts + p.st.ast * 0.7 + (p.st.oreb + p.st.dreb) * 0.5) / p.st.gp, elig.filter(p => p.st.gs < p.st.gp * 0.4))[0]?.id;
-    A.mip = by(p => (p.ovr - (this.s.ovrStart[p.id] ?? p.ovr)) * 3 + (p.st.pts / p.st.gp) * 0.3, elig.filter(p => p.exp >= 1))[0]?.id;
+    // Mayor progreso: el salto respecto de su temporada anterior (producción y nivel), para jugadores jóvenes o en su mejor edad
+    const prev = (p: Player) => p.hist.filter(h => h.year === y - 1).sort((a, b) => b.gp - a.gp)[0];
+    const mipScore = (p: Player) => {
+      const h = prev(p)!; const g = p.st.gp;
+      const d = (p.st.pts / g - h.pts) + 0.5 * ((p.st.oreb + p.st.dreb) / g - h.reb) + 0.7 * (p.st.ast / g - h.ast) + 0.6 * (p.ovr - h.ovr) + 0.08 * (p.st.min / g - h.min);
+      return d - Math.max(0, age(p, y) - 27) * 1.5;
+    };
+    A.mip = by(mipScore, elig.filter(p => { const h = prev(p); return p.exp >= 1 && !!h && h.gp >= 20 && age(p, y) <= 30; }))[0]?.id;
+    if (!A.mip) A.mip = by(p => (p.st.pts + 0.5 * (p.st.oreb + p.st.dreb) + 0.7 * p.st.ast) / p.st.gp, elig.filter(p => p.exp >= 1 && p.exp <= 4 && age(p, y) <= 25))[0]?.id; // primera temporada: no hay historial previo
     const label: [keyof Awards, string][] = [['mvp', 'MVP'], ['dpoy', 'Defensor del Año'], ['roy', 'Novato del Año'], ['smoy', 'Sexto Hombre'], ['mip', 'Jugador de Mayor Progreso']];
-    for (const [k, n] of label) { const id = A[k] as number | undefined; if (id) { const p = this.p(id); p.awards.push(`${seasonLabel(y)} ${n}`); this.news(`🏅 ${n} ${seasonLabel(y)}: ${fullName(p)} (${TEAM[p.team!].abbr}).`, 'award', p.team!); } }
+    for (const [k, n] of label) { const id = A[k] as number | undefined; if (id) { const p = this.p(id); p.awards.push(`${seasonLabel(y)} ${n}`); this.news(`🏅 ${n} ${seasonLabel(y)}: ${fullName(p)} (${TEAM[p.team!].abbr}).`, 'award', p.team!, { title: `${fullName(p)}, ${n} ${seasonLabel(y)}`, body: `${fullName(p)} (${TEAM[p.team!].name}) gana el premio con ${(p.st.pts / Math.max(1, p.st.gp)).toFixed(1)} puntos, ${((p.st.oreb + p.st.dreb) / Math.max(1, p.st.gp)).toFixed(1)} rebotes y ${(p.st.ast / Math.max(1, p.st.gp)).toFixed(1)} asistencias por partido.`, pid: p.id, big: k === 'mvp' }); } }
     A.allNba.forEach((team, i) => team.forEach(id => this.p(id).awards.push(`${seasonLabel(y)} All-NBA ${['1.er', '2.º', '3.er'][i]} equipo`)));
   }
   finishPlayoffs(fin: Series) {
@@ -418,7 +442,7 @@ export class World {
       if (this.isUser(p.team!)) continue;
       const ag = age(p, ny);
       const val = tradeValue(p, ny);
-      const keep = ag <= 34 && (val > 0.5 || p.ovr >= 72) && this.rng.chance(ag >= 32 ? 0.45 : 0.7);
+      const keep = ag <= 34 && (val > 0.5 || p.ovr >= 72) && this.rng.chance(ag >= 32 ? 0.45 : p.ovr >= 85 ? 0.9 : p.ovr >= 80 ? 0.8 : 0.7);
       if (keep) { const ask = askingPrice(p, ny); p.contract = contractFrom(ask.sal, ask.years, ny); this.logMove('resign', p, p.team, p.team!, ask.sal, ask.years); }
     }
   }
@@ -500,7 +524,7 @@ export class World {
     if (pay + sal > c.cap && sal > minSalary(p.exp, start) + 0.01) this.s.teams[team].fin.mleUsed = 1;
     p.team = team; p.contract = contractFrom(sal, years, start); p.bird = 0; p.mood = 70;
     this.logMove('fa', p, p.last ?? null, team, sal, years);
-    if (p.ovr >= 76 || this.isUser(team)) this.news(`✍️ ${TEAM[team].city} ${TEAM[team].name} firma a ${fullName(p)} (${p.ovr}): ${years} año${years > 1 ? 's' : ''}, ${sal.toFixed(1)} M$ por temporada.`, 'fa', team);
+    if (p.ovr >= 76 || this.isUser(team)) this.news(`✍️ ${TEAM[team].city} ${TEAM[team].name} firma a ${fullName(p)} (${p.ovr}): ${years} año${years > 1 ? 's' : ''}, ${sal.toFixed(1)} M$ por temporada.`, 'fa', team, { title: `${TEAM[team].name} se refuerza con ${fullName(p)}`, body: `${fullName(p)} (${p.ovr}, ${age(p, start)} años) firma por ${years} año${years > 1 ? 's' : ''} y ${sal.toFixed(1)} M$ por temporada${p.last && p.last !== team ? `. Llega desde ${TEAM[p.last].name}` : ''}.`, pid: p.id, big: p.ovr >= 84 });
     this.invalidate();
   }
   /** Los equipos de la IA con más de 15 jugadores cortan a los peores (los liberados quedan libres) */
@@ -565,7 +589,8 @@ export class World {
     B.picks = B.picks.filter(k => !bPicks.includes(k)); A.picks.push(...bPicks);
     A.starters = null; B.starters = null;
     const desc = (ps: Player[], ks: Pick[]) => [...ps.map(p => `${shortName(p)} (${p.ovr})`), ...ks.map(k => `pick ${k.rd === 1 ? '1.ª' : '2.ª'} ronda ${k.year}${k.orig !== a && k.orig !== b ? ` (de ${TEAM[k.orig].abbr})` : ''}`)].join(', ') || 'nada';
-    this.news(`🔁 Traspaso: ${TEAM[a].abbr} recibe ${desc(bPlayers, bPicks)} · ${TEAM[b].abbr} recibe ${desc(aPlayers, aPicks)}.`, 'trade');
+    const star = [...aPlayers, ...bPlayers].sort((x, y) => y.ovr - x.ovr)[0];
+    this.news(`🔁 Traspaso: ${TEAM[a].abbr} recibe ${desc(bPlayers, bPicks)} · ${TEAM[b].abbr} recibe ${desc(aPlayers, aPicks)}.`, 'trade', star?.team ?? a, { title: star ? `${fullName(star)} cambia de equipo: se va a ${TEAM[star.team!].name}` : `Cambio de picks entre ${TEAM[a].name} y ${TEAM[b].name}`, body: `${TEAM[a].city} ${TEAM[a].name} recibe: ${desc(bPlayers, bPicks)}. ${TEAM[b].city} ${TEAM[b].name} recibe: ${desc(aPlayers, aPicks)}.`, pid: star?.id, big: (star?.ovr ?? 0) >= 84 });
     const mw = this.marketWindow();
     (this.s.trades ??= []).push({ ...mw, day: this.s.day, a, b, aGets: desc(bPlayers, bPicks).split(', '), bGets: desc(aPlayers, aPicks).split(', '), val: Math.max(0, ...[...aPlayers, ...bPlayers].map(p => p.ovr)) });
     this.invalidate();
@@ -590,7 +615,7 @@ export class World {
       if (p.retired) continue;
       const ag = age(p, ny);
       const retire = (ag >= 40) || (ag >= 35 && (p.ovr < 72 || !p.team) && rng.chance(0.5)) || (ag >= 33 && !p.team && p.ovr < 68 && rng.chance(0.6)) || (ag >= 30 && !p.team && p.ovr < 60);
-      if (retire) { p.retired = true; if (p.ovr >= 80 || p.awards.length >= 3) this.news(`👋 ${fullName(p)} anuncia su retiro.`, 'info', p.team ?? undefined); p.team = null; }
+      if (retire) { p.retired = true; if (p.ovr >= 80 || p.awards.length >= 3) { const gp = p.hist.reduce((a, h) => a + h.gp, 0); const pts = p.hist.reduce((a, h) => a + h.pts * h.gp, 0); this.news(`👋 ${fullName(p)} anuncia su retiro.`, 'info', p.team ?? undefined, { title: `Se retira ${fullName(p)}`, body: `${fullName(p)} cuelga las zapatillas a los ${ag} años${p.awards.length ? `, con ${p.awards.length} distinciones` : ''}${gp ? ` y ${(pts / gp).toFixed(1)} puntos por partido en las temporadas jugadas en el juego` : ''}.`, pid: p.id, big: p.awards.length >= 5 }); } p.team = null; }
     }
     this.s.players = this.s.players.filter(p => !p.retired || p.awards.length || p.hist.length > 6); // los retirados importantes quedan para la historia
     // progresión
@@ -632,6 +657,17 @@ export class World {
       for (const k in p.a) (p.a as any)[k] = Math.max(25, Math.min(99, (p.a as any)[k] - d));
       p.ovr = calcOvr(p); p.pot = Math.max(p.ovr, p.pot - d);
     }
+  }
+  powerRanking() {
+    const pr = (t: TeamState) => pct(t) * 100 + (t.w + t.l ? (t.pf - t.pa) / (t.w + t.l) : 0) * 1.5 + (t.last.split('').filter(x => x === 'W').length - 5);
+    const top = Object.values(this.s.teams).filter(t => t.w + t.l > 5).sort((a, b) => pr(b) - pr(a)).slice(0, 5);
+    if (!top.length) return;
+    this.news(`📊 Power ranking: ${TEAM[top[0].id].name} lidera.`, 'info', top[0].id, { title: `Power ranking: ${TEAM[top[0].id].city} ${TEAM[top[0].id].name} en la cima`, body: top.map((t, i) => `${i + 1}. ${TEAM[t.id].name} (${t.w}-${t.l}${t.streak >= 3 ? `, racha de ${t.streak}` : ''})`).join(' · ') });
+  }
+  mvpRace() {
+    const c = this.s.players.filter(p => p.team && p.st.gp >= 10).sort((a, b) => this.awardScore(b, b.st) - this.awardScore(a, a.st)).slice(0, 3);
+    if (!c.length) return; const f = (p: Player) => `${fullName(p)} (${(p.st.pts / p.st.gp).toFixed(1)}/${((p.st.oreb + p.st.dreb) / p.st.gp).toFixed(1)}/${(p.st.ast / p.st.gp).toFixed(1)})`;
+    this.news(`🏅 Carrera al MVP: ${fullName(c[0])} adelante.`, 'award', c[0].team!, { title: `Carrera al MVP: ${fullName(c[0])} toma la delantera`, body: `Los favoritos hoy: ${c.map(f).join(' · ')}.`, pid: c[0].id });
   }
   endRegular() { this.computeAwards(); taxDay(this); this.startPlayin(); }
   /** Avanza la fase cuando corresponde (sin partidos del usuario de por medio) */

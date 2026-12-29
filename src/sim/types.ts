@@ -99,4 +99,4 @@ export interface Series {
   wHi: number; wLo: number; games: number[]; winner?: string;
 }
 
-export interface News { day: number; year: number; text: string; kind: 'info' | 'trade' | 'fa' | 'inj' | 'award' | 'board' | 'draft' | 'game'; team?: string }
+export interface News { day: number; year: number; text: string; kind: 'info' | 'trade' | 'fa' | 'inj' | 'award' | 'board' | 'draft' | 'game'; team?: string; title?: string; body?: string; pid?: number; big?: boolean; ph?: string }

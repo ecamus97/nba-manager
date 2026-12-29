@@ -32,14 +32,21 @@ export function toast(msg: string, bad = false) {
   const el = document.createElement('div'); el.className = 't' + (bad ? ' bad' : ''); el.innerHTML = msg;
   const box = document.getElementById('toast')!; box.appendChild(el); while (box.children.length > 2) box.firstElementChild!.remove(); setTimeout(() => el.remove(), bad ? 4200 : 2800);
 }
-export function modal(html: string, cls = '') {
-  document.getElementById('modal')!.innerHTML = `<div class="ov" data-a="closeModalBg"><div class="box ${cls}" data-stop="1">${html}</div></div>`;
+/** Abre un modal. Si ya hay uno abierto, queda debajo y vuelve al cerrar este (salvo replace) */
+const modalStack: string[] = [];
+export function modal(html: string, cls = '', replace = false) {
+  const el = document.getElementById('modal')!;
+  if (el.innerHTML && !replace) modalStack.push(el.innerHTML);
+  el.innerHTML = `<div class="ov" data-a="closeModalBg"><div class="box ${cls}" data-stop="1">${html}</div></div>`;
+  if (modalStack.length) el.querySelector('.box')!.insertAdjacentHTML('afterbegin', '<button class="btn sm" data-a="closeModal" style="margin-bottom:10px">← Volver</button>');
 }
+/** Cierra todos los modales (al navegar a otra pantalla) */
+export function closeAll() { modalStack.length = 0; document.getElementById('modal')!.innerHTML = ''; const next = modalQueue.shift(); if (next) next(); }
 const modalQueue: (() => void)[] = [];
 export const modalOpen = () => !!document.getElementById('modal')!.innerHTML;
 /** Muestra un modal cuando se cierre el que está abierto (si hay uno) */
 export function queueModal(fn: () => void) { if (modalOpen()) modalQueue.push(fn); else fn(); }
-export function closeModal() { document.getElementById('modal')!.innerHTML = ''; const next = modalQueue.shift(); if (next) next(); }
+export function closeModal() { const el = document.getElementById('modal')!; const prev = modalStack.pop(); if (prev) { el.innerHTML = prev; return; } el.innerHTML = ''; const next = modalQueue.shift(); if (next) next(); }
 
 // ---------- colores del equipo ----------
 export function setTheme(team?: string) {
@@ -217,12 +224,12 @@ function seasonEndModal() {
 type Act = (d: DOMStringMap, el: HTMLElement) => void | Promise<void>;
 const actions: Record<string, Act> = {
   ...menuActions, ...screenActions, ...liveActions,
-  go: d => { S.screen = d.s as Screen; closeModal(); render(); window.scrollTo(0, 0); },
+  go: d => { S.screen = d.s as Screen; closeAll(); render(); window.scrollTo(0, 0); },
   closeModal: () => closeModal(),
   closeModalBg: (_d, el) => { void el; closeModal(); },
   stop: () => { S.stopReq = true; },
   save: async () => { const e = await saveWorld(W()); toast(e || '💾 Partida guardada.', !!e); },
-  toMenu: async () => { await saveWorld(W()); S.w = null; S.menu = 'main'; closeModal(); render(); },
+  toMenu: async () => { await saveWorld(W()); S.w = null; S.menu = 'main'; closeAll(); render(); },
   player: d => openPlayer(+d.id!),
   team: d => openTeam(d.t!),
   box: d => openBox(+d.g!),
@@ -250,7 +257,7 @@ const actions: Record<string, Act> = {
       </div>
       <div class="btns" style="justify-content:center;margin-top:12px"><button class="btn sm" data-a="go" data-s="rotation">Ajustar rotación antes</button></div>`);
   },
-  liveGo: d => { closeModal(); const w = W(); const g = w.s.games.find(x => x.id === +d.g!)!; S.live = startLive(g, C().sim ? -1 : w.follows(g.a) && !w.follows(g.h) ? 1 : 0); render(); },
+  liveGo: d => { closeAll(); const w = W(); const g = w.s.games.find(x => x.id === +d.g!)!; S.live = startLive(g, C().sim ? -1 : w.follows(g.a) && !w.follows(g.h) ? 1 : 0); render(); },
   simOne: d => { const w = W(); const g = w.s.games.find(x => x.id === +d.g!); if (!g || g.played) return; finishGame(g, w.newMatch(g).simulate()); },
   simOffseason: async () => {
     if (S.busy) return; const w = W(); S.busy = true; S.progress = 'Temporada baja'; render();
@@ -258,7 +265,7 @@ const actions: Record<string, Act> = {
     toast(`🏀 ¡Comienza la temporada ${seasonLabel(w.s.year)}!`); S.screen = 'home'; render(); queueModal(() => marketSummaryModal(w.s.year));
   },
   simToDay: d => { const target = +d.day!; return simUntil(w2 => w2.s.day >= target || w2.s.phase !== 'regular', 'Simulando'); },
-  quickSim: d => { closeModal(); const w = W(); const g = w.s.games.find(x => x.id === +d.g!)!; const r = w.newMatch(g).simulate(); finishGame(g, r); },
+  quickSim: d => { closeAll(); const w = W(); const g = w.s.games.find(x => x.id === +d.g!)!; const r = w.newMatch(g).simulate(); finishGame(g, r); },
   goLottery: () => { S.screen = 'draft'; render(); },
   draftSim: () => { const w = W(); if (!w.s.draft || w.s.draftPos >= w.s.draft.length) { w.finishDraft(); afterPhaseChange('draft'); render(); return; } return simUntil(w2 => { const sl = w2.s.draft?.[w2.s.draftPos]; return !!sl && w2.isUser(sl.team) && !C().sim; }, 'Draft', 80); },
   endResign: () => { const c = C(); c.resignDone = true; return simUntil(() => true, 'Renovaciones', 2); },
