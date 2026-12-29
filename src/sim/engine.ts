@@ -442,7 +442,7 @@ export class Match {
     }
     this.rotate(0); this.rotate(1);
     // lesiones (raras)
-    if (this.rng.chance(0.012)) {
+    if (this.rng.chance(0.0028)) {
       const team = this.rng.int(2); const sd = this.s[team]; const p = this.rng.pick(sd.on);
       const r = this.rng.next();
       const games = r < 0.55 ? 1 + this.rng.int(4) : r < 0.85 ? 5 + this.rng.int(12) : r < 0.97 ? 18 + this.rng.int(25) : 45 + this.rng.int(40);
