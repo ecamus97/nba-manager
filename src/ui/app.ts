@@ -7,6 +7,7 @@ import { career, careerSeasonEnd, newCareer, type CareerState } from '../sim/car
 import { capNums } from '../sim/market';
 import { esc, badge, money, icon, nbaLogo } from './h';
 import { saveWorld, loadWorld } from './save';
+import { tradeStatus } from '../sim/trade';
 import { renderScreen, openPlayer, openBox, openTeam, screenActions } from './screens';
 import { renderMenu, menuActions } from './menu';
 import { renderLive, startLive, liveActions, type LiveState } from './live';
@@ -107,7 +108,7 @@ function primaryAction(): { label: string; a: string; sub?: string } {
       return { label: todayGames(w).length ? 'Simular jornada' : 'Avanzar día', a: 'advance' };
     }
     case 'lottery': return { label: 'Ver la lotería', a: 'goLottery' };
-    case 'draft': { const sl = w.s.draft?.[w.s.draftPos]; return sl && w.isUser(sl.team) ? { label: `Elegir (pick ${sl.pk})`, a: 'go', sub: 'draft' } : { label: sl ? 'Simular hasta mi pick' : 'Terminar draft', a: 'draftSim' }; }
+    case 'draft': { const sl = w.s.draft?.[w.s.draftPos]; const mine = (w.s.draft ?? []).slice(w.s.draftPos).some(x => w.isUser(x.team)); return sl && w.isUser(sl.team) ? { label: `Elegir (pick ${sl.pk})`, a: 'go', sub: 'draft' } : { label: !sl ? 'Terminar draft' : mine ? 'Simular hasta mi pick' : 'Simular el draft (ya no tienes picks)', a: 'draftSim' }; }
     case 'resign': return { label: c.sim || c.clubless || !w.expiring(c.team).length || c.resignDone ? 'Abrir agencia libre' : 'Terminar renovaciones', a: 'endResign' };
     case 'fa': return { label: `Día ${w.s.fa!.day + 1} de agencia libre`, a: 'faDay' };
     case 'preseason': return { label: `Comenzar ${seasonLabel(w.s.year + 1)}`, a: 'newSeason' };
@@ -130,6 +131,7 @@ function topbar() {
     <div class="grow"></div>
     ${t ? `<div class="pill" title="Planilla ${seasonLabel(capY)} · tope ${money(cn.cap)} · impuesto ${money(cn.tax)}">💵 ${money(pay)} <span class="muted">/ tope ${money(cn.cap)}</span></div>
     ${!c.sim ? `<div class="pill" title="Confianza de la directiva">🏛 ${Math.round(c.board)}</div>` : ''}` : ''}
+    ${t && !c.sim ? (() => { const ts = tradeStatus(w); return `<div class="pill click" data-a="go" data-s="trade" title="${esc(ts.long)}" style="${ts.open ? '' : 'opacity:.7'}">${ts.open ? '🔁' : '🔒'} ${esc(ts.short)}</div>`; })() : ''}
     ${S.busy ? `<div class="pill"><span class="spin"></span> ${esc(S.progress)}</div>` : sims}
     <button class="btn pri big" data-a="${pa.a}" ${pa.a === 'go' ? `data-s="${pa.sub}"` : ''}>${pa.label}${pa.sub && pa.a !== 'go' ? ` <span style="font-weight:600;opacity:.75">${esc(pa.sub)}</span>` : ''} ▸</button>
   </div></div>`;
@@ -155,7 +157,7 @@ function afterPhaseChange(ph0: string) {
   if (ph === 'playoffs' && ph0 === 'playin') { toast('🏆 ¡Comienzan los playoffs!'); S.screen = 'playoffs'; }
   if (ph === 'lottery') { queueModal(seasonEndModal); S.screen = 'draft'; }
   if (ph === 'draft') S.screen = 'draft';
-  if (ph === 'resign') { S.screen = C().sim || C().clubless ? 'news' : 'fa'; S.ui.faTab = 'resign'; }
+  if (ph === 'resign') { S.screen = 'draft'; S.ui.faTab = 'resign'; toast('🧢 Terminó el draft. Revisa las elecciones y sigue con las renovaciones.'); }
   if (ph === 'fa') { S.screen = 'fa'; S.ui.faTab = 'market'; }
   if (ph === 'preseason') { toast('🏁 Cerró la agencia libre. Ajusta tu rotación y arranca la temporada.'); }
   if (ph === 'regular' && ph0 === 'preseason') { toast(`🏀 ¡Comienza la temporada ${seasonLabel(w.s.year)}!`); S.screen = 'home'; }
@@ -166,7 +168,7 @@ export async function simUntil(stop: (w: World) => boolean, label: string, maxSt
   if (S.busy) return;
   const w = W(); S.busy = true; S.stopReq = false; S.progress = label; render();
   const c0 = C(); const team0 = c0.team, club0 = c0.clubless;
-  let n = 0;
+  let n = 0; const startDay = w.s.day;
   try {
     while (n < maxSteps && !S.stopReq) {
       const ph0 = w.s.phase;
@@ -175,6 +177,7 @@ export async function simUntil(stop: (w: World) => boolean, label: string, maxSt
       if (!go) break;
       if (C().clubless !== club0 || C().team !== team0) break;
       if (stop(w)) break;
+      if (!C().sim && !C().clubless && w.s.phase === 'regular' && w.s.day === DEADLINE && startDay < DEADLINE) { toast('⏰ Hoy es la fecha límite de traspasos: último día para negociar.'); break; }
       if (n % 3 === 0) { S.progress = `${label} · ${phaseDate()}`; const el = document.querySelector('.top .pill .spin')?.parentElement; if (el) el.innerHTML = `<span class="spin"></span> ${esc(S.progress)}`; await sleep(0); }
     }
   } finally { S.busy = false; }

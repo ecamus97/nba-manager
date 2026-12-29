@@ -10,7 +10,7 @@ import { pct, seasonLabel, dayLabel, dayDate, PHASE_NAME, DEADLINE, advanceAuto 
 import { autoRotation } from '../sim/engine';
 import { career, PRIO_NAME, vacancyList, takeJob, resign as resignJob, ticketEstimate, teamLeaders, strengthRank, repNeeded } from '../sim/career';
 import { scoutView, LOTTERY_ODDS } from '../sim/draft';
-import { evalTrade, aiAsk, doTrade, tradeWindowOpen, tradeYear, scout, release, signNow, type TradeOffer } from '../sim/trade';
+import { evalTrade, aiAsk, doTrade, tradeWindowOpen, tradeStatus, tradeYear, scout, release, signNow, type TradeOffer } from '../sim/trade';
 import { esc, badge, money, ovr, pname, posTag, ctry, ht, htCm, bar, statRow, avg, pctf, tier, textOn, potTxt } from './h';
 
 const w = () => W();
@@ -370,7 +370,8 @@ function trade() {
   };
   const sumSal = (ps: Player[]) => ps.reduce((s, p) => s + salaryOf(p, y), 0);
   return `${head('Mercado', 'Centro de traspasos', `<select data-on="trTeam"><option value="">Elige un equipo…</option>${others.map(t => `<option value="${t.id}" ${t.id === them ? 'selected' : ''}>${esc(t.city)} ${esc(t.name)} (${recStr(t.id)})</option>`).join('')}</select>`)}
-    ${closed ? `<div class="card" style="margin-bottom:12px;border-color:rgba(248,113,113,.4)">🔒 ${esc(closed)}</div>` : `<p class="muted small" style="margin-top:-6px">Fecha límite: ${dayLabel(W0.s.year, DEADLINE)}. Reglas: bajo el tope, cualquier cosa que quepa; sobre el tope, recibes hasta 125 % + 0,25 M del salario que mandas; sobre el 1.er apron, 110 %; sobre el 2.º apron, no puedes recibir más de lo que envías.</p>`}
+    ${(() => { const ts = tradeStatus(W0); return `<div class="card" style="margin-bottom:12px;border-color:${ts.open ? 'rgba(52,211,153,.4)' : 'rgba(248,113,113,.4)'}">${ts.open ? '🔁' : '🔒'} <b>${esc(ts.short)}.</b> ${esc(ts.long)}</div>`; })()}
+    ${closed ? '' : `<p class="muted small" style="margin-top:-6px">Reglas: bajo el tope, cualquier cosa que quepa; sobre el tope, recibes hasta 125 % + 0,25 M del salario que mandas; sobre el 1.er apron, 110 %; sobre el 2.º apron, no puedes recibir más de lo que envías.</p>`}
     ${them ? `<div class="grid g2">${side(mine, tr.give, tr.giveK, 'give')}${side(them, tr.get, tr.getK, 'get')}</div>
     <div class="card" style="margin-top:14px"><div class="row wrap" style="gap:24px">
       <div><div class="lab">Envías</div><div class="kpi" style="font-size:22px">${money(sumSal(offer.give))}</div><div class="small muted">${offer.give.length} jugadores · ${offer.giveK.length} picks</div></div>
@@ -434,6 +435,14 @@ function draft() {
       const v = view(pr); const p = pr.p;
       return `<tr><td class="muted">${pr.rank}</td><td><b class="click" data-a="prospect" data-id="${p.id}">${esc(fullName(p))}</b></td><td>${posTag(p)}</td><td class="small">${ctry(p.country)} ${esc(pr.school)} <span class="muted tiny">${esc(pr.cls)}</span></td><td class="n">${age(p, dy)}</td><td class="n">${ht(p.ht)}</td><td class="n muted">${ht(pr.wing)}</td><td>${v.sure ? ovr(v.ovr) : `<span class="ovr ${tier(v.ovr)}" style="opacity:.85">${potTxt(v.ovrLo, v.ovrHi)}</span>`}</td><td>${v.sure ? ovr(v.pot) : `<span class="ovr ${tier(v.pot)}" style="opacity:.85">${potTxt(v.potLo, v.potHi)}</span>`}</td><td class="n small">${pr.stats.length ? `${pr.stats[0].toFixed(1)}/${pr.stats[1].toFixed(1)}/${pr.stats[2].toFixed(1)}` : ''}</td><td><div class="bar" style="width:60px"><i class="t-gold" style="width:${pr.scout}%"></i></div></td><td>${myTurn ? `<button class="btn xs pri" data-a="draftPick" data-id="${p.id}">Elegir</button>` : !c.sim && pr.scout < 100 ? `<button class="btn xs" data-a="scout" data-id="${p.id}">🔎</button>` : ''}</td></tr>`;
     }).join('')}</tbody></table></div></div>`;
+  if (s.draft && s.phase !== 'draft' && s.draftPos >= s.draft.length) {
+    // draft terminado: resumen de todas las elecciones
+    const mineP = s.draft.filter(sl => W0.isUser(sl.team) && sl.pid);
+    const row = (sl: typeof s.draft[number]) => { const p = sl.pid ? W0.s.players.find(x => x.id === sl.pid) : null; return `<tr class="${W0.isUser(sl.team) ? 'me' : ''}"><td class="muted">${sl.pk}</td><td>${badge(sl.team, 20)} ${T(sl.team).abbr}${sl.orig !== sl.team ? ` <span class="muted tiny">vía ${T(sl.orig).abbr}</span>` : ''}</td><td>${p ? pname(p) : '—'}</td><td>${p ? posTag(p) : ''}</td><td class="small muted">${p ? esc(p.college) : ''}</td><td>${p ? ovr(p.ovr) : ''}</td><td>${p ? ovr(p.pot) : ''}</td></tr>`; };
+    return head(`Draft ${s.year + 1}`, 'Draft terminado', !c.sim && s.phase === 'resign' ? '<button class="btn pri" data-a="go" data-s="fa">Ir a renovaciones ▸</button>' : '')
+      + (c.sim ? '' : `<div class="card" style="margin-bottom:14px"><h3>Tus elecciones</h3>${mineP.length ? mineP.map(sl => { const p = W0.p(sl.pid!); return `<div class="row" style="padding:6px 0;border-bottom:1px solid var(--line)"><b class="cond" style="width:34px;font-size:18px">#${sl.pk}</b>${ovr(p.ovr)}<span class="grow">${pname(p)} <span class="muted">${POS_NAME[p.pos]} · ${esc(p.college)}</span></span><span class="muted small">potencial ${p.pot}</span></div>`; }).join('') : '<div class="muted">No tenías elecciones en este draft.</div>'}</div>`)
+      + `<div class="grid g2"><div class="card"><h3>Primera ronda</h3><table class="t"><tbody>${s.draft.filter(x => x.pk <= 30).map(row).join('')}</tbody></table></div><div class="card"><h3>Segunda ronda</h3><table class="t"><tbody>${s.draft.filter(x => x.pk > 30).map(row).join('')}</tbody></table></div></div>`;
+  }
   if (s.phase !== 'draft') {
     // temporada: orden proyectado y mis picks
     const order = W0.standings().slice().reverse();
@@ -446,7 +455,9 @@ function draft() {
   const clock = onClock ? `<div class="clockbar" style="--oc1:${T(onClock.team).c1}"><div><div class="otc">EN EL RELOJ</div><div class="pk">#${onClock.pk}</div></div>${badge(onClock.team, 64)}<div class="grow"><div class="cond" style="font-size:28px">${esc(T(onClock.team).city)} ${esc(T(onClock.team).name)}</div><div class="small" style="opacity:.85">${onClock.pk <= 30 ? 'Primera ronda' : 'Segunda ronda'}${onClock.orig !== onClock.team ? ` · pick original de ${T(onClock.orig).name}` : ''}</div></div>
     ${myTurn ? '<b class="cond" style="font-size:20px">¡TE TOCA ELEGIR!</b>' : `<div class="btns"><button class="btn" data-a="draftOne">Siguiente pick</button><button class="btn pri" data-a="draftSim">${c.sim ? 'Simular draft' : 'Simular hasta mi pick'}</button></div>`}</div>` : `<div class="card"><b>Terminó el draft.</b> <button class="btn pri" data-a="draftSim">Continuar</button></div>`;
   const recent = d.filter(sl => sl.pid).slice(-8).reverse();
-  return head(`Draft ${dy}`, 'Noche del draft', '') + clock + `<div style="margin:14px 0">${strip}</div><div class="grid g-hero">${board}<div class="card"><h3>Últimas elecciones</h3>${recent.map(sl => { const p = W0.p(sl.pid!); return `<div class="row small" style="padding:6px 0;border-bottom:1px solid var(--line)"><b class="cond" style="width:26px">${sl.pk}</b>${badge(sl.team, 20)}<span class="grow">${pname(p)} <span class="muted">${p.pos}</span></span>${ovr(p.ovr)}</div>`; }).join('') || '<span class="muted small">Aún no hay elecciones.</span>'}</div></div>`;
+  const myLeft = c.sim ? [] : d.filter(sl => W0.isUser(sl.team));
+  const myLine = c.sim ? '' : `<div class="row small" style="margin-top:10px;gap:8px"><span class="lab">Tus picks</span>${myLeft.length ? myLeft.map(sl => `<span class="pill" style="${sl.pid ? 'opacity:.55' : ''}">#${sl.pk}${sl.pid ? ` · ${esc(shortName(W0.p(sl.pid)))}` : ''}</span>`).join('') : '<span class="muted">No tienes elecciones en este draft: si simulas, corre completo.</span>'}</div>`;
+  return head(`Draft ${dy}`, 'Noche del draft', '') + clock + myLine + `<div style="margin:14px 0">${strip}</div><div class="grid g-hero">${board}<div class="card"><h3>Últimas elecciones</h3>${recent.map(sl => { const p = W0.p(sl.pid!); return `<div class="row small" style="padding:6px 0;border-bottom:1px solid var(--line)"><b class="cond" style="width:26px">${sl.pk}</b>${badge(sl.team, 20)}<span class="grow">${pname(p)} <span class="muted">${p.pos}</span></span>${ovr(p.ovr)}</div>`; }).join('') || '<span class="muted small">Aún no hay elecciones.</span>'}</div></div>`;
 }
 function lotteryScreen() {
   const W0 = w(); const s = W0.s; const L = s.lottery ?? [];

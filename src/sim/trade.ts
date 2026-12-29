@@ -1,7 +1,7 @@
 // Acciones del usuario como GM: traspasos con la IA, scouting, cortes y fichajes durante la temporada
 
 import type { World } from './league';
-import { DEADLINE } from './league';
+import { DEADLINE, dayLabel } from './league';
 import type { Pick, Player } from './types';
 import { aiTradeScore, salaryRules, minSalary, capNums, pickValue } from './market';
 import { salaryOf, tradeValue, fullName } from './players';
@@ -18,6 +18,18 @@ export function tradeWindowOpen(w: World): string | null {
   if (ph === 'regular' && w.s.day > DEADLINE) return 'El mercado de traspasos está cerrado hasta después de los playoffs (pasó la fecha límite).';
   if (ph === 'playin' || ph === 'playoffs') return 'No se pueden hacer traspasos durante el play-in ni los playoffs.';
   return null;
+}
+
+/** Estado del mercado de traspasos para mostrar en la interfaz */
+export function tradeStatus(w: World): { open: boolean; short: string; long: string } {
+  const ph = w.s.phase;
+  if (ph === 'regular') {
+    const left = DEADLINE - w.s.day;
+    if (left >= 0) return { open: true, short: left === 0 ? 'Mercado: cierra HOY' : `Mercado abierto · ${left} día${left === 1 ? '' : 's'}`, long: left === 0 ? `Hoy es la fecha límite de traspasos (${dayLabel(w.s.year, DEADLINE)}): es el último día para negociar hasta después de los playoffs.` : `El mercado de traspasos está abierto hasta la fecha límite: ${dayLabel(w.s.year, DEADLINE)} (faltan ${left} días). Después se cierra hasta la noche del draft.` };
+    return { open: false, short: 'Mercado cerrado', long: `Pasó la fecha límite (${dayLabel(w.s.year, DEADLINE)}). El mercado reabre después de los playoffs, con la lotería y el draft.` };
+  }
+  if (ph === 'playin' || ph === 'playoffs') return { open: false, short: 'Mercado cerrado', long: 'No hay traspasos durante el play-in ni los playoffs. El mercado reabre con la lotería y el draft.' };
+  return { open: true, short: 'Mercado abierto (temporada baja)', long: `Temporada baja: el mercado está abierto (draft, renovaciones, agencia libre y pretemporada) hasta la fecha límite de la próxima temporada (${dayLabel(w.s.year + 1, DEADLINE)}).` };
 }
 
 export function evalTrade(w: World, o: TradeOffer): TradeEval {

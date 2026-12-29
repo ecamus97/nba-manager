@@ -218,7 +218,8 @@ export class World {
     if (this.s.phase === 'regular') {
       if (this.s.day <= DEADLINE && this.s.day > 10 && this.rng.chance(0.12)) this.aiTrade();
       if (this.s.day % 7 === 3) this.aiSignFillers();
-      if (this.s.day === DEADLINE) this.news('⏰ Hoy cerró el mercado de traspasos (trade deadline).', 'trade');
+      if (this.s.day === DEADLINE - 7) this.news(`⏳ Falta una semana para la fecha límite de traspasos (${dayLabel(this.s.year, DEADLINE)}).`, 'trade');
+      if (this.s.day === DEADLINE) this.news('⏰ Hoy cerró el mercado de traspasos (trade deadline). Reabre después de los playoffs.', 'trade');
       if (this.s.day === ASB[0]) this.news('⭐ Fin de semana del All-Star: la liga descansa unos días.', 'info');
     }
     this.s.day++;
