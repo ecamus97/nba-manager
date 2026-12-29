@@ -2,7 +2,7 @@
 
 import type { GEvent } from '../sim/engine';
 
-export interface CourtTeam { c1: string; c2: string; abbr: string; nums: Record<number, string> }
+export interface CourtTeam { c1: string; c2: string; abbr: string; nums: Record<number, string>; logo?: string }
 interface Pt { x: number; y: number }
 
 const L = 94, W = 50;          // pies
@@ -24,10 +24,11 @@ export class Court {
   arc = 0; holder: number | null = null;
   t0 = 0; dur = 1; ev: GEvent | null = null; flash: { text: string; color: string; t: number } | null = null;
   scale = 10; ox = 0; oy = 0; raf = 0; floor: HTMLCanvasElement | null = null;
-  q = 1;
+  q = 1; logo: HTMLImageElement | null = null;
 
   constructor(cv: HTMLCanvasElement, home: CourtTeam, away: CourtTeam) {
     this.cv = cv; this.ctx = cv.getContext('2d')!; this.teams = [home, away];
+    if (home.logo) { const im = new Image(); im.onload = () => { this.logo = im; this.floor = null; }; im.src = home.logo; }
     this.resize();
     const loop = () => { this.draw(); this.raf = requestAnimationFrame(loop); };
     this.raf = requestAnimationFrame(loop);
@@ -189,8 +190,8 @@ export class Court {
     // logo del local en el centro
     g.fillStyle = home.c1; g.beginPath(); g.arc(X(L / 2), Y(W / 2), 5.2 * s, 0, Math.PI * 2); g.fill();
     g.strokeStyle = home.c2; g.lineWidth = s * 0.5; g.stroke();
-    g.fillStyle = textColor(home.c1); g.font = `900 ${3.2 * s}px Oswald, Impact, sans-serif`; g.textAlign = 'center'; g.textBaseline = 'middle';
-    g.fillText(home.abbr, X(L / 2), Y(W / 2) + s * 0.2);
+    if (this.logo) { const r = 4.3 * s; g.drawImage(this.logo, X(L / 2) - r, Y(W / 2) - r, r * 2, r * 2); }
+    else { g.fillStyle = textColor(home.c1); g.font = `900 ${3.2 * s}px Oswald, Impact, sans-serif`; g.textAlign = 'center'; g.textBaseline = 'middle'; g.fillText(home.abbr, X(L / 2), Y(W / 2) + s * 0.2); }
     // nombres en las líneas de fondo
     g.save(); g.globalAlpha = 0.35; g.font = `800 ${2.4 * s}px Oswald, Impact, sans-serif`; g.fillStyle = '#fff';
     g.translate(X(1.6), Y(W / 2)); g.rotate(-Math.PI / 2); g.fillText(home.abbr, 0, 0); g.restore();

@@ -15,7 +15,14 @@ export function textOn(hex: string) {
   return (r * 299 + g * 587 + b * 114) / 1000 > 150 ? '#0b0e14' : '#ffffff';
 }
 /** Escudo del equipo: monograma con sus colores */
+/** Escudo del equipo: el logo real (public/logos) */
 export function badge(id: string, size = 32) {
+  const t = TEAM[id]; if (!t) return '';
+  return `<img class="badge" src="logos/${id}.png" width="${size}" height="${size}" alt="${esc(t.name)}" title="${esc(t.city)} ${esc(t.name)}" loading="lazy" decoding="async">`;
+}
+export const nbaLogo = (h = 28) => `<img class="nbalogo" src="logos/NBA.png" alt="NBA" style="height:${h}px;width:auto">`;
+/** Monograma con los colores del equipo (respaldo) */
+export function monogram(id: string, size = 32) {
   const t = TEAM[id]; if (!t) return '';
   const fs = size * (t.abbr.length > 3 ? 0.28 : 0.34);
   return `<svg class="badge" width="${size}" height="${size}" viewBox="0 0 40 40" aria-label="${esc(t.name)}"><defs><linearGradient id="g${id}${size}" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="${t.c1}"/><stop offset="1" stop-color="${shade(t.c1, -25)}"/></linearGradient></defs><circle cx="20" cy="20" r="18.5" fill="url(#g${id}${size})" stroke="${t.c2}" stroke-width="2.6"/><text x="20" y="21" text-anchor="middle" dominant-baseline="middle" font-family="Oswald, Impact, sans-serif" font-weight="700" font-size="${(fs / size * 40).toFixed(1)}" fill="${textOn(t.c1)}" letter-spacing=".5">${t.abbr}</text></svg>`;

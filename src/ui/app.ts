@@ -5,7 +5,7 @@ import type { Game } from '../sim/types';
 import { TEAM, TEAMS } from '../data/teams';
 import { career, careerSeasonEnd, newCareer, type CareerState } from '../sim/career';
 import { capNums } from '../sim/market';
-import { esc, badge, money, icon } from './h';
+import { esc, badge, money, icon, nbaLogo } from './h';
 import { saveWorld, loadWorld } from './save';
 import { renderScreen, openPlayer, openBox, openTeam, screenActions } from './screens';
 import { renderMenu, menuActions } from './menu';
@@ -64,7 +64,7 @@ function sidebar() {
   const c = C(); const sim = c.sim;
   const items = NAV.filter(([k]) => !(sim && k === 'career') && !(c.clubless && ['roster', 'rotation', 'trade', 'fa', 'finances'].includes(k)));
   return `<aside class="side">
-    <div class="brand"><span style="font-size:24px">🏀</span><div><b>NBA MANAGER</b><div class="tiny muted">${sim ? 'Modo simulador' : 'Modo carrera'}</div></div></div>
+    <div class="brand">${nbaLogo(30)}<div><b>NBA MANAGER</b><div class="tiny muted">${sim ? 'Modo simulador' : 'Modo carrera'}</div></div></div>
     ${items.map(([k, label, ic]) => `${k === 'trade' || k === 'career' ? '<div class="sep"></div>' : ''}<div class="nav ${S.screen === k ? 'on' : ''}" data-a="go" data-s="${k}"><span class="ic">${icon(ic)}</span>${label}${k === 'draft' && ['lottery', 'draft'].includes(W().s.phase) ? ' <span class="tag gold">EN VIVO</span>' : ''}${k === 'fa' && W().s.phase === 'fa' ? ' <span class="tag gold">ABIERTA</span>' : ''}</div>`).join('')}
     <div class="grow"></div><div class="sep"></div>
     <div class="nav" data-a="save"><span class="ic">💾</span>Guardar partida</div>

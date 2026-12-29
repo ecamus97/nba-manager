@@ -34,7 +34,7 @@ export function startLive(g: Game, side: number): LiveState {
     mount() {
       const cv = document.getElementById('court') as HTMLCanvasElement | null; if (!cv) return;
       const nums = (t: number) => Object.fromEntries(m.s[t].inp.players.map(p => [p.id, p.num || '']));
-      const home: CourtTeam = { c1: L.colors[0], c2: h.c2, abbr: h.abbr, nums: nums(0) };
+      const home: CourtTeam = { c1: L.colors[0], c2: h.c2, abbr: h.abbr, nums: nums(0), logo: `logos/${L.g.h}.png` };
       const away: CourtTeam = { c1: L.colors[1], c2: L.colors[1] === a.c1 ? a.c2 : a.c1, abbr: a.abbr, nums: nums(1) };
       L.court?.destroy();
       L.court = new Court(cv, home, away);

@@ -2,7 +2,7 @@
 
 import { TEAMS, TEAM } from '../data/teams';
 import { REAL_PLAYERS } from '../data/players';
-import { esc, badge, ovr } from './h';
+import { esc, badge, ovr, nbaLogo } from './h';
 import { saveMeta, deleteSave } from './save';
 import { S, render, startNewGame, continueGame, toast } from './app';
 import { seasonLabel, PHASE_NAME } from '../sim/league';
@@ -20,6 +20,7 @@ export function renderMenu(): string {
   const meta = saveMeta();
   return `<div class="menu"><div class="court-bg"></div>
     <div class="mcard" style="position:relative;text-align:center">
+      <div style="margin-bottom:18px">${nbaLogo(84)}</div>
       <div class="lab" style="letter-spacing:.4em;margin-bottom:10px">Temporada 2026-27 · planteles reales</div>
       <div class="logo">NBA <span>MANAGER</span></div>
       <p class="muted" style="font-size:16px;max-width:560px;margin:14px auto 26px">Arma tu dinastía como GM y entrenador, o sigue la liga entera en modo simulador. Draft completo, agencia libre con tope salarial, impuesto de lujo y aprons, traspasos y partidos en vivo jugada a jugada.</p>
