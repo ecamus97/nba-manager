@@ -88,6 +88,7 @@ export interface Game {
   series?: string;        // id de la serie de playoffs
   box?: BoxLine[];        // se guarda para los partidos del usuario y de playoffs
   top?: [number, number, number, number]; // mejor anotador de cada equipo: [pid local, pts, pid visita, pts]
+  q?: number[][];         // puntos por cuarto [local, visita] (cuando se guarda el box)
 }
 export interface BoxLine { pid: number; team: string; s: StatLine; starter: boolean }
 

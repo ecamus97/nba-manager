@@ -30,7 +30,7 @@ export function newCareer(w: World, team: string, manager: string, sim: boolean)
   const c: CareerState = { team, manager, sim, board: 60, rep: sim ? 99 : 50 + Math.round((w.strength(team) - 72) * 0.8), objectives: [], seasons: [], vacancies: [], alerts: [], exTeams: [] };
   w.s.mode = sim ? 'sim' : 'career'; w.s.career = c;
   c.objectives = makeObjectives(w);
-  w.news(sim ? `Modo simulador: sigues a los ${TEAM[team].name}.` : `${manager} asume como GM y entrenador de los ${TEAM[team].city} ${TEAM[team].name}.`, 'board', team);
+  w.news(sim ? 'Modo simulador: la IA maneja a los 30 equipos.' : `${manager} asume como GM y entrenador de los ${TEAM[team].city} ${TEAM[team].name}.`, 'board', team);
 }
 
 /** Ranking de fuerza del equipo en la liga (1 = mejor) */
@@ -66,7 +66,7 @@ export function careerSeasonEnd(w: World): { obj: Objective[]; boardBefore: numb
   const c = career(w); const y = w.s.year;
   const boardBefore = c.board; const rep0 = Math.round(c.rep);
   c.endedYear = y;
-  if (c.clubless) return { obj: [], boardBefore, rep: [rep0, rep0], fired: false };
+  if (c.clubless || c.sim) return { obj: [], boardBefore, rep: [rep0, rep0], fired: false };
   const T = w.s.teams[c.team]; const rr = roundReached(w, c.team);
   const inPlayin = w.playinGames().some(g => g.h === c.team || g.a === c.team);
   for (const o of c.objectives) {
@@ -145,11 +145,17 @@ export function homeGameMoney(w: World, team: string, playoff: boolean) {
   const gate = att * T.ticket * (playoff ? 1.8 : 1) / 1e6;
   return { att, gate, merch: 0.25 + t.market * 0.12 + T.hype / 250 };
 }
+/** Ventaja de local según cuánto se llena el estadio: lleno (95 %+) = 100 %, medio vacío ≈ 25 % */
+export const edgeFromFill = (fill: number) => Math.round((0.25 + 0.75 * clamp((fill - 0.5) / 0.45, 0, 1)) * 100) / 100;
+export function homeEdgeFor(w: World, team: string, playoff: boolean) {
+  const m = homeGameMoney(w, team, playoff);
+  return edgeFromFill(m.att / TEAM[team].cap);
+}
 export function ticketEstimate(w: World, team: string, price: number) {
   const T = w.s.teams[team]; const old = T.ticket; T.ticket = price;
   const r = homeGameMoney(w, team, false); T.ticket = old;
   const left = w.s.games.filter(g => g.h === team && !g.played && g.kind === 'reg').length;
-  return { att: r.att, cap: TEAM[team].cap, per: r.gate, season: r.gate * left, left };
+  return { att: r.att, cap: TEAM[team].cap, per: r.gate, season: r.gate * left, left, edge: edgeFromFill(r.att / TEAM[team].cap) };
 }
 /** Movimientos de caja de un partido (para todos los equipos) */
 export function gameFinances(w: World, h: string, a: string, playoff: boolean) {

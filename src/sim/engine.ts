@@ -57,14 +57,14 @@ export class Match {
   quarters: number[][] = [[0, 0]];
   events: GEvent[] = []; record: boolean;
   box = new Map<number, StatLine>(); starters = new Set<number>(); ts: [TeamStats, TeamStats] = [emptyTS(), emptyTS()];
-  done = false; ot = 0; playoff: boolean;
+  done = false; ot = 0; playoff: boolean; homeEdge: number;
   transition = false; injuries: { pid: number; games: number; what: string }[] = [];
   private firstPoss = 0; private started = false;
 
-  constructor(home: TeamIn, away: TeamIn, seed: number, opts: { record?: boolean; playoff?: boolean } = {}) {
+  constructor(home: TeamIn, away: TeamIn, seed: number, opts: { record?: boolean; playoff?: boolean; homeEdge?: number } = {}) {
     this.rng = new RNG(seed);
     this.s = [new Side(home), new Side(away)];
-    this.record = !!opts.record; this.playoff = !!opts.playoff;
+    this.record = !!opts.record; this.playoff = !!opts.playoff; this.homeEdge = opts.homeEdge ?? 1;
     for (const sd of this.s) for (const p of sd.inp.players) this.box.set(p.id, emptyLine());
     for (const sd of this.s) {
       const st = sd.inp.starters.map(id => sd.byId(id)).filter(Boolean);
@@ -336,7 +336,7 @@ export class Match {
     if (kind === 'rim') pct = 0.625 + (shooter.a.ins - 70) * 0.0042 + (shooter.a.ath - 70) * 0.0012 - (def.a.inD * ed - 70) * 0.0022 - (help - 70) * 0.0014 + (td.defense === 'zone' ? -0.025 : 0) + (fb ? 0.08 : 0);
     else if (kind === 'mid') pct = 0.415 + (shooter.a.mid - 70) * 0.0036 - (def.a.perD * ed - 70) * 0.0016;
     else pct = 0.347 + (shooter.a.three - 70) * 0.0037 - (def.a.perD * ed - 70) * 0.0012 + (td.defense === 'zone' ? 0.01 : 0) + (td.defense === 'switch' ? -0.006 : 0) - (last ? 0.06 : 0);
-    pct = pct * (0.82 + 0.18 * e) + (A === 0 ? 0.008 : 0);
+    pct = pct * (0.82 + 0.18 * e) + (A === 0 ? 0.024 * this.homeEdge : 0);
     // faltas en el tiro
     const pFoul = kind === 'rim' ? 0.2 * (0.6 + shooter.t.rft * 1.6) : kind === 'mid' ? 0.06 : 0.016;
     const fouled = this.rng.chance(pFoul);

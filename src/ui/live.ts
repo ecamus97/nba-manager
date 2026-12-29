@@ -61,8 +61,10 @@ function tick(L: LiveState) {
     if (L.seen >= m.events.length) { schedule(L, 0); return; }
   }
   const e = m.events[L.seen++];
-  const dur = (DUR[e.kind] ?? 0.8) / L.speed;
-  L.court?.play(e, Math.min(dur * 0.85, 1.4));
+  const np = L.court?.isNewPoss(e) ?? false;
+  const base = e.kind === 'shot' ? (np ? 2.8 : 1.7) : e.kind === 'to' && np ? 1.7 : (DUR[e.kind] ?? 0.8);
+  const dur = base / L.speed;
+  L.court?.play(e, dur * 0.88);
   L.feed.unshift(e); if (L.feed.length > 160) L.feed.length = 160;
   L.last = e;
   update(L, e);
@@ -91,7 +93,17 @@ function feedHtml(L: LiveState) {
   const cols = [L.colors[0], L.colors[1]];
   return L.feed.filter(e => e.kind !== 'sub' || e.team === L.side).slice(0, 90).map(e => `<div class="ev ${e.big || (e.kind === 'shot' && e.made && e.shot === 'three') ? 'big' : ''}" style="--evc:${cols[e.team]}"><span class="tm">${qName(e.q)} ${fmtClock(e.clock)}</span><span>${esc(e.text)}</span><b class="cond">${e.score[1]}-${e.score[0]}</b></div>`).join('');
 }
+function spectatorHtml(L: LiveState) {
+  const m = L.m;
+  const team = (i: number) => {
+    const sd = m.s[i];
+    const ps = sd.inp.players.filter(p => sd.on.includes(p) || (m.box.get(p.id)?.min ?? 0) > 0).sort((a, b) => Number(sd.on.includes(b)) - Number(sd.on.includes(a)) || m.box.get(b.id)!.pts - m.box.get(a.id)!.pts);
+    return `<div class="lab" style="margin:6px 0 4px">${badge(i ? L.g.a : L.g.h, 16)} ${esc(sd.inp.name)}</div><table class="t lineup-tbl"><tbody>${ps.map(p => { const b = m.box.get(p.id)!; const on = sd.on.includes(p); const e = Math.round((sd.energy.get(p.id) ?? 1) * 100); return `<tr style="${on ? '' : 'opacity:.55'}"><td>${on ? '●' : ''}</td><td>${p.pos}</td><td><b>${esc(shortName(p))}</b></td><td><span class="energy"><i style="width:${e}%"></i></span></td><td class="n">${b.pts}</td><td class="n">${b.oreb + b.dreb}</td><td class="n">${b.ast}</td><td class="n">${sd.fouls.get(p.id) ?? 0}</td></tr>`; }).join('')}</tbody></table>`;
+  };
+  return `<div class="muted tiny">● en cancha · PTS · REB · AST · faltas</div>${team(1)}${team(0)}`;
+}
 function lineupHtml(L: LiveState) {
+  if (L.side < 0) return spectatorHtml(L);
   const m = L.m; const sd = m.s[L.side];
   const row = (p: Player, on: boolean) => {
     const e = Math.round((sd.energy.get(p.id) ?? 1) * 100); const b = m.box.get(p.id)!; const f = sd.fouls.get(p.id) ?? 0; const out = sd.out.has(p.id) || f >= 6;
@@ -133,7 +145,7 @@ function update(L: LiveState, e: GEvent | null) {
   if (L.tab === 'pbp' || L.seen % 4 === 0 || !e || e.kind === 'end') set('lvPanel', panelHtml(L));
   set('lineup', lineupHtml(L));
   set('qs', quarters(L));
-  set('tos', `${L.m.s[L.side].tos}`);
+  if (L.side >= 0) set('tos', `${L.m.s[L.side].tos}`);
 }
 
 function finish(L: LiveState) {
@@ -145,7 +157,7 @@ function finish(L: LiveState) {
   const wonSide = m.score[0] > m.score[1] ? 0 : 1;
   modal(`<div style="text-align:center"><div class="lab">Final${m.ot ? ` (${m.ot > 1 ? m.ot : ''}OT)` : ''}</div>
     <div class="row" style="justify-content:center;gap:24px;margin:10px 0">${badge(L.g.a, 70)}<div class="cond" style="font-size:58px;line-height:1">${m.score[1]} <span class="muted">-</span> ${m.score[0]}</div>${badge(L.g.h, 70)}</div>
-    <h2>${wonSide === L.side ? '¡Victoria!' : 'Derrota'}</h2></div>
+    <h2>${L.side < 0 ? `Gana ${esc((wonSide ? a : h).name)}` : wonSide === L.side ? '¡Victoria!' : 'Derrota'}</h2></div>
     <div class="grid g2" style="margin-top:12px"><div class="card flat"><h3>${esc(a.name)}</h3>${top(1).map(line).join('')}</div><div class="card flat"><h3>${esc(h.name)}</h3>${top(0).map(line).join('')}</div></div>
     <div class="btns" style="justify-content:center;margin-top:16px"><button class="btn pri big" data-a="lvDone">Continuar ▸</button></div>`);
 }
@@ -164,7 +176,7 @@ function simRest(L: LiveState, untilQuarterEnd: boolean) {
 }
 
 export function renderLive(L: LiveState): string {
-  const m = L.m; const sd = m.s[L.side]; const tac = sd.inp.tactics;
+  const m = L.m; const spec = L.side < 0; const sd = m.s[spec ? 0 : L.side]; const tac = sd.inp.tactics;
   const tseg = (k: keyof Tactics, opts: [string, string][]) => `<div class="seg">${opts.map(([v, l]) => `<button class="${String(tac[k]) === v ? 'on' : ''}" data-a="lvTac" data-k="${k}" data-v="${v}">${l}</button>`).join('')}</div>`;
   return `<div class="live">
     <div class="sb" id="sb">${scoreboard(L)}</div>
@@ -178,10 +190,10 @@ export function renderLive(L: LiveState): string {
           <button class="btn sm" data-a="lvQuarter">⏭ Fin del cuarto</button>
           <button class="btn sm" data-a="lvEnd">⏩ Simular el resto</button>
           <div class="grow"></div>
-          <button class="btn sm team" data-a="lvTimeout">⏱ Tiempo muerto (<span id="tos">${sd.tos}</span>)</button>
+          ${spec ? '<span class="pill">🔭 Modo espectador</span>' : `<button class="btn sm team" data-a="lvTimeout">⏱ Tiempo muerto (<span id="tos">${sd.tos}</span>)</button>`}
         </div>
-        <div class="card"><div class="ttl"><h3>Tácticas de ${esc(sd.inp.name)}</h3><div class="grow"></div><label class="row small"><input type="checkbox" data-on="lvAuto" ${sd.userCtl ? '' : 'checked'}> Rotación automática</label></div>
-          <div class="row wrap" style="gap:12px">${tseg('pace', [['slow', 'Lento'], ['normal', 'Normal'], ['fast', 'Rápido']])}${tseg('focus', [['inside', 'Pintura'], ['balanced', 'Equilibrado'], ['outside', 'Triples']])}${tseg('defense', [['man', 'Individual'], ['switch', 'Cambios'], ['zone', 'Zona']])}</div></div>
+        ${spec ? '' : `<div class="card"><div class="ttl"><h3>Tácticas de ${esc(sd.inp.name)}</h3><div class="grow"></div><label class="row small"><input type="checkbox" data-on="lvAuto" ${sd.userCtl ? '' : 'checked'}> Rotación automática</label></div>
+          <div class="row wrap" style="gap:12px">${tseg('pace', [['slow', 'Lento'], ['normal', 'Normal'], ['fast', 'Rápido']])}${tseg('focus', [['inside', 'Pintura'], ['balanced', 'Equilibrado'], ['outside', 'Triples']])}${tseg('defense', [['man', 'Individual'], ['switch', 'Cambios'], ['zone', 'Zona']])}</div></div>`}
       </div>
       <div class="col">
         <div class="card" style="padding:10px" id="qs">${quarters(L)}</div>

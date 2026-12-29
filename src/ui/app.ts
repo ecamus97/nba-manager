@@ -34,7 +34,11 @@ export function toast(msg: string, bad = false) {
 export function modal(html: string, cls = '') {
   document.getElementById('modal')!.innerHTML = `<div class="ov" data-a="closeModalBg"><div class="box ${cls}" data-stop="1">${html}</div></div>`;
 }
-export function closeModal() { document.getElementById('modal')!.innerHTML = ''; }
+const modalQueue: (() => void)[] = [];
+export const modalOpen = () => !!document.getElementById('modal')!.innerHTML;
+/** Muestra un modal cuando se cierre el que está abierto (si hay uno) */
+export function queueModal(fn: () => void) { if (modalOpen()) modalQueue.push(fn); else fn(); }
+export function closeModal() { document.getElementById('modal')!.innerHTML = ''; const next = modalQueue.shift(); if (next) next(); }
 
 // ---------- colores del equipo ----------
 export function setTheme(team?: string) {
@@ -49,7 +53,7 @@ export function render() {
   if (!S.w) { setTheme(); app().innerHTML = renderMenu(); return; }
   if (S.live) { app().innerHTML = renderLive(S.live); S.live.mount(); return; }
   const w = W(); const c = C();
-  setTheme(c.clubless ? undefined : c.team);
+  setTheme(c.clubless || c.sim ? undefined : c.team);
   app().innerHTML = `<div class="shell">${sidebar()}<div class="main">${topbar()}<div class="page">${renderScreen(S.screen)}</div></div></div>`;
   void w;
 }
@@ -62,7 +66,8 @@ const NAV: [Screen, string, string][] = [
 ];
 function sidebar() {
   const c = C(); const sim = c.sim;
-  const items = NAV.filter(([k]) => !(sim && k === 'career') && !(c.clubless && ['roster', 'rotation', 'trade', 'fa', 'finances'].includes(k)));
+  const items = NAV.filter(([k]) => !(sim && ['career', 'roster', 'rotation', 'trade', 'finances'].includes(k)) && !(c.clubless && ['roster', 'rotation', 'trade', 'fa', 'finances'].includes(k)))
+    .map(([k, l, ic]) => [k, sim && k === 'schedule' ? 'Jornada' : l, ic] as [Screen, string, string]);
   return `<aside class="side">
     <div class="brand">${nbaLogo(30)}<div><b>NBA MANAGER</b><div class="tiny muted">${sim ? 'Modo simulador' : 'Modo carrera'}</div></div></div>
     ${items.map(([k, label, ic]) => `${k === 'trade' || k === 'career' ? '<div class="sep"></div>' : ''}<div class="nav ${S.screen === k ? 'on' : ''}" data-a="go" data-s="${k}"><span class="ic">${icon(ic)}</span>${label}${k === 'draft' && ['lottery', 'draft'].includes(W().s.phase) ? ' <span class="tag gold">EN VIVO</span>' : ''}${k === 'fa' && W().s.phase === 'fa' ? ' <span class="tag gold">ABIERTA</span>' : ''}</div>`).join('')}
@@ -89,6 +94,12 @@ export function nextUserGame(): Game | undefined {
 function primaryAction(): { label: string; a: string; sub?: string } {
   const w = W(); const ph = w.s.phase; const c = C();
   if (S.busy) return { label: 'Detener', a: 'stop' };
+  if (c.sim) {
+    if (['regular', 'playin', 'playoffs'].includes(ph)) return { label: todayGames(w).length ? 'Simular jornada' : 'Avanzar día', a: 'advance' };
+    if (ph === 'lottery') return { label: 'Ver la lotería', a: 'goLottery' };
+    if (ph === 'draft') return { label: 'Simular draft', a: 'draftSim' };
+    return { label: `Simular hasta ${seasonLabel(w.s.year + 1)}`, a: 'simOffseason' };
+  }
   switch (ph) {
     case 'regular': case 'playin': case 'playoffs': {
       const g = userGameToday();
@@ -104,7 +115,7 @@ function primaryAction(): { label: string; a: string; sub?: string } {
 }
 
 function topbar() {
-  const w = W(); const c = C(); const s = w.s; const t = c.clubless ? null : TEAM[c.team]; const T = t ? s.teams[c.team] : null;
+  const w = W(); const c = C(); const s = w.s; const t = c.clubless || c.sim ? null : TEAM[c.team]; const T = t ? s.teams[c.team] : null;
   const pa = primaryAction();
   const capY = ['regular', 'playin', 'playoffs'].includes(s.phase) ? s.year : s.year + 1;
   const pay = t ? w.payroll(c.team, capY) : 0; const cn = capNums(capY);
@@ -113,8 +124,8 @@ function topbar() {
     : ['playin', 'playoffs'].includes(s.phase) ? `<div class="seg"><button data-a="simTo" data-to="poEnd">Simular playoffs</button></div>`
       : ['fa'].includes(s.phase) ? `<div class="seg"><button data-a="simTo" data-to="faEnd">Cerrar agencia libre</button></div>` : '';
   return `<div class="top"><div class="in">
-    ${t ? badge(c.team, 44) : '<span style="font-size:34px">🧳</span>'}
-    <div><div class="tname">${t ? `${esc(t.city)} ${esc(t.name)}` : 'Sin equipo'}</div>
+    ${c.sim ? nbaLogo(40) : t ? badge(c.team, 44) : '<span style="font-size:34px">🧳</span>'}
+    <div><div class="tname">${c.sim ? 'Liga NBA · simulador' : t ? `${esc(t.city)} ${esc(t.name)}` : 'Sin equipo'}</div>
       <div class="sub">${T ? `<b>${T.w}-${T.l}</b> · ` : ''}${seasonLabel(s.year)} · ${PHASE_NAME[s.phase]}${s.phase === 'regular' || s.phase === 'playin' || s.phase === 'playoffs' ? ' · ' + dayLabel(s.year, s.day) : ''}${c.sim ? '' : ` · ${esc(c.manager)}`}</div></div>
     <div class="grow"></div>
     ${t ? `<div class="pill" title="Planilla ${seasonLabel(capY)} · tope ${money(cn.cap)} · impuesto ${money(cn.tax)}">💵 ${money(pay)} <span class="muted">/ tope ${money(cn.cap)}</span></div>
@@ -142,7 +153,7 @@ function afterPhaseChange(ph0: string) {
   if (ph === ph0) return;
   if (ph === 'playin') { toast('🎟️ Terminó la temporada regular: ¡arranca el play-in!'); S.screen = 'standings'; }
   if (ph === 'playoffs' && ph0 === 'playin') { toast('🏆 ¡Comienzan los playoffs!'); S.screen = 'playoffs'; }
-  if (ph === 'lottery') { seasonEndModal(); S.screen = 'draft'; }
+  if (ph === 'lottery') { queueModal(seasonEndModal); S.screen = 'draft'; }
   if (ph === 'draft') S.screen = 'draft';
   if (ph === 'resign') { S.screen = C().sim || C().clubless ? 'news' : 'fa'; S.ui.faTab = 'resign'; }
   if (ph === 'fa') { S.screen = 'fa'; S.ui.faTab = 'market'; }
@@ -175,7 +186,7 @@ function checkAlerts() {
   const c = C();
   while (c.alerts.length) {
     const a = c.alerts.shift()!;
-    modal(`<h2 style="margin-bottom:10px">Comunicado de la directiva</h2><p style="font-size:15px">${esc(a)}</p><p class="muted">Puedes buscar trabajo en otro equipo desde <b>Directiva y carrera</b>, según tu reputación.</p><div class="btns" style="margin-top:16px"><button class="btn pri" data-a="go" data-s="career">Ver ofertas de trabajo</button><button class="btn" data-a="closeModal">Cerrar</button></div>`);
+    queueModal(() => modal(`<h2 style="margin-bottom:10px">Comunicado de la directiva</h2><p style="font-size:15px">${esc(a)}</p><p class="muted">Puedes buscar trabajo en otro equipo desde <b>Directiva y carrera</b>, según tu reputación.</p><div class="btns" style="margin-top:16px"><button class="btn pri" data-a="go" data-s="career">Ver ofertas de trabajo</button><button class="btn" data-a="closeModal">Cerrar</button></div>`));
     S.screen = 'career';
   }
 }
@@ -212,10 +223,10 @@ const actions: Record<string, Act> = {
   player: d => openPlayer(+d.id!),
   team: d => openTeam(d.t!),
   box: d => openBox(+d.g!),
-  advance: () => { if (S.busy) return; const g = userGameToday(); if (g && !C().clubless) return actions.playToday({}, document.body); return simUntil(() => true, 'Simulando', 1); },
-  simDays: d => { const w = W(); const target = w.s.day + +(d.n || 7); return simUntil(w2 => w2.s.day >= target, 'Simulando'); },
+  advance: () => { if (S.busy) return; const g = userGameToday(); if (g && !C().clubless) return actions.playToday({}, document.body); if (C().sim) S.ui.jDay = S.screen === 'schedule' ? W().s.day : undefined; return simUntil(() => true, 'Simulando', 1); },
+  simDays: d => { S.ui.jDay = undefined; const w = W(); const target = w.s.day + +(d.n || 7); return simUntil(w2 => w2.s.day >= target, 'Simulando'); },
   simTo: d => {
-    const w = W(); const to = d.to;
+    S.ui.jDay = undefined; const w = W(); const to = d.to;
     if (to === 'month') { const m = new Date(Date.UTC(w.s.year, 9, 20 + w.s.day)).getUTCMonth(); return simUntil(w2 => new Date(Date.UTC(w2.s.year, 9, 20 + w2.s.day)).getUTCMonth() !== m, 'Simulando el mes'); }
     if (to === 'asb') return simUntil(w2 => w2.s.day >= ASB[0], 'Hasta el All-Star');
     if (to === 'deadline') return simUntil(w2 => w2.s.day >= DEADLINE, 'Hasta la fecha límite');
@@ -236,7 +247,14 @@ const actions: Record<string, Act> = {
       </div>
       <div class="btns" style="justify-content:center;margin-top:12px"><button class="btn sm" data-a="go" data-s="rotation">Ajustar rotación antes</button></div>`);
   },
-  liveGo: d => { closeModal(); const w = W(); const g = w.s.games.find(x => x.id === +d.g!)!; S.live = startLive(g, w.follows(g.a) && !w.follows(g.h) ? 1 : 0); render(); },
+  liveGo: d => { closeModal(); const w = W(); const g = w.s.games.find(x => x.id === +d.g!)!; S.live = startLive(g, C().sim ? -1 : w.follows(g.a) && !w.follows(g.h) ? 1 : 0); render(); },
+  simOne: d => { const w = W(); const g = w.s.games.find(x => x.id === +d.g!); if (!g || g.played) return; finishGame(g, w.newMatch(g).simulate()); },
+  simOffseason: async () => {
+    if (S.busy) return; const w = W(); S.busy = true; S.progress = 'Temporada baja'; render();
+    try { let n = 0; while (w.s.phase !== 'regular' && n++ < 80) { advanceAuto(w); if (n % 4 === 0) await sleep(0); } } finally { S.busy = false; }
+    toast(`🏀 ¡Comienza la temporada ${seasonLabel(w.s.year)}!`); S.screen = 'home'; render();
+  },
+  simToDay: d => { const target = +d.day!; return simUntil(w2 => w2.s.day >= target || w2.s.phase !== 'regular', 'Simulando'); },
   quickSim: d => { closeModal(); const w = W(); const g = w.s.games.find(x => x.id === +d.g!)!; const r = w.newMatch(g).simulate(); finishGame(g, r); },
   goLottery: () => { S.screen = 'draft'; render(); },
   draftSim: () => { const w = W(); if (!w.s.draft || w.s.draftPos >= w.s.draft.length) { w.finishDraft(); afterPhaseChange('draft'); render(); return; } return simUntil(w2 => { const sl = w2.s.draft?.[w2.s.draftPos]; return !!sl && w2.isUser(sl.team) && !C().sim; }, 'Draft', 80); },
@@ -245,18 +263,19 @@ const actions: Record<string, Act> = {
   newSeason: () => simUntil(() => true, 'Nueva temporada', 1),
 };
 
-/** Aplica el resultado de un partido jugado (en vivo o simulado) y sigue con el resto de la jornada */
+/** Aplica el resultado de un partido jugado (en vivo o simulado), muestra el box score y sigue con el resto de la jornada (en carrera) */
 export function finishGame(g: Game, r: ReturnType<ReturnType<World['newMatch']>['simulate']>) {
   const w = W();
-  w.applyResult(g, r); w.afterGame(g);
+  w.applyResult(g, r, true); w.afterGame(g);
   if (g.kind === 'po') w.afterSeriesGame(g);
-  const ph0 = w.s.phase;
-  advanceAuto(w, { userDecides: true }); // el resto de la jornada
-  afterPhaseChange(ph0);
-  checkAlerts();
+  openBox(g.id);
+  if (!C().sim) {
+    const ph0 = w.s.phase;
+    advanceAuto(w, { userDecides: true }); // el resto de la jornada
+    afterPhaseChange(ph0);
+    checkAlerts();
+  }
   render();
-  const won = (g.h === me()) === (g.hs > g.as);
-  if (w.follows(g.h) || w.follows(g.a)) toast(`${won ? '✅ Victoria' : '❌ Derrota'} ${g.hs}-${g.as} ${g.ot ? `(${g.ot > 1 ? g.ot : ''}OT)` : ''} · <span class="click" data-a="box" data-g="${g.id}"><u>ver box score</u></span>`);
 }
 
 export function bind() {
@@ -286,11 +305,12 @@ export function bind() {
 export async function boot() {
   bind(); render();
 }
-export async function continueGame() { const w = await loadWorld(); if (!w) { toast('No hay partida guardada.', true); return; } S.w = w; S.screen = 'home'; render(); }
+export async function continueGame() { const w = await loadWorld(); if (!w) { toast('No hay partida guardada.', true); return; } if (w.s.career?.sim) w.s.career.team = ''; S.w = w; S.screen = 'home'; render(); }
 export function startNewGame(team: string, manager: string, sim: boolean, seed: number) {
   const w = createWorld(seed, sim ? 'sim' : 'career');
-  newCareer(w, team, manager || 'Esteban Camus', sim);
+  newCareer(w, sim ? '' : team, manager || 'Esteban Camus', sim);
   S.w = w; S.screen = 'home'; S.ui = {}; render();
+  if (sim) { toast('🔭 Modo simulador: la IA maneja a los 30 equipos.'); return; }
   modal(`<div style="text-align:center">${badge(team, 96)}<h1 style="margin-top:12px">${esc(TEAM[team].city)} ${esc(TEAM[team].name)}</h1>
     <p class="muted">${sim ? 'Modo simulador: la IA maneja a los 30 equipos y tú sigues la liga, juegas en vivo cualquier partido y puedes cambiar de equipo cuando quieras.' : `Eres el GM y entrenador. La directiva espera esto de ti esta temporada:`}</p>
     ${!sim ? `<div style="text-align:left;margin-top:10px">${C().objectives.map(o => `<div class="row" style="padding:6px 0;border-bottom:1px solid var(--line)"><span class="tag ${o.prio === 1 ? 'red' : o.prio === 2 ? 'gold' : ''}">${['', 'Alta', 'Media', 'Baja'][o.prio]}</span><span>${esc(o.text)}</span></div>`).join('')}</div>` : ''}

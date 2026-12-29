@@ -7,7 +7,7 @@ import { emptyLine, defaultTactics, type Game, type News, type Pick, type Player
 import { fromRaw, progress, age, fullName, shortName, salaryOf, yearsLeft, tradeValue, worth, type Prospect, effOvr, calcOvr } from './players';
 import { Match, autoRotation, type TeamIn, type MatchResult } from './engine';
 import { makeClass, runLottery, aiPick } from './draft';
-import { gameFinances, taxDay, careerAfterGame, careerSeasonEnd, refreshVacancies, makeObjectives } from './career';
+import { homeEdgeFor, gameFinances, taxDay, careerAfterGame, careerSeasonEnd, refreshVacancies, makeObjectives } from './career';
 import { capNums, payroll, askingPrice, contractFrom, rookieScale, minSalary, luxuryTax, aiTradeScore, salaryRules, maxSalary } from './market';
 
 export type Phase = 'regular' | 'playin' | 'playoffs' | 'lottery' | 'draft' | 'resign' | 'fa' | 'preseason';
@@ -152,16 +152,16 @@ export class World {
   }
 
   newMatch(g: Game, record = false): Match {
-    const m = new Match(this.teamIn(g.h), this.teamIn(g.a), this.s.seed * 131 + g.id * 7919, { record, playoff: g.kind === 'po' });
+    const m = new Match(this.teamIn(g.h), this.teamIn(g.a), this.s.seed * 131 + g.id * 7919, { record, playoff: g.kind === 'po', homeEdge: homeEdgeFor(this, g.h, g.kind === 'po') });
     return m;
   }
 
   /** Aplica el resultado de un partido al mundo */
-  applyResult(g: Game, r: MatchResult) {
+  applyResult(g: Game, r: MatchResult, forceBox = false) {
     g.played = true; g.hs = r.score[0]; g.as = r.score[1]; g.ot = r.ot;
     const po = g.kind === 'po'; const reg = g.kind === 'reg';
     const homeWin = g.hs > g.as;
-    const keepBox = po || this.follows(g.h) || this.follows(g.a);
+    const keepBox = po || forceBox || this.s.mode === 'sim' || this.follows(g.h) || this.follows(g.a);
     const box: BoxLine[] = [];
     let topH: [number, number] = [0, -1], topA: [number, number] = [0, -1];
     for (const [pid, line] of r.box) {
@@ -174,7 +174,7 @@ export class World {
       if (p.team === g.a && line.pts > topA[1]) topA = [pid, line.pts];
     }
     g.top = [topH[0], topH[1], topA[0], topA[1]];
-    if (keepBox) g.box = box;
+    if (keepBox) { g.box = box; g.q = r.quarters.map(x => x.slice()); }
     for (const inj of r.injuries) {
       const p = this.pmap.get(inj.pid); if (!p) continue;
       p.inj = { games: inj.games, what: inj.what };
