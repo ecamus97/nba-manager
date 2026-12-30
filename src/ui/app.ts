@@ -38,6 +38,7 @@ export function modal(html: string, cls = '', replace = false) {
   const el = document.getElementById('modal')!;
   if (el.innerHTML && !replace) modalStack.push(el.innerHTML);
   el.innerHTML = `<div class="ov" data-a="closeModalBg"><div class="box ${cls}" data-stop="1">${html}</div></div>`;
+  applySorts(el);
   if (modalStack.length) el.querySelector('.box')!.insertAdjacentHTML('afterbegin', '<button class="btn sm" data-a="closeModal" style="margin-bottom:10px">← Volver</button>');
 }
 /** Cierra todos los modales (al navegar a otra pantalla) */
@@ -63,6 +64,7 @@ export function render() {
   const w = W(); const c = C();
   setTheme(c.clubless || c.sim ? undefined : c.team);
   app().innerHTML = `<div class="shell">${sidebar()}<div class="main">${topbar()}<div class="page">${renderScreen(S.screen)}</div></div></div>`;
+  applySorts(app());
   void w;
 }
 
@@ -288,7 +290,52 @@ export function finishGame(g: Game, r: ReturnType<ReturnType<World['newMatch']>[
   render();
 }
 
+// ---------- orden por columnas en cualquier tabla con data-sk ----------
+function cellVal(td: Element | undefined): number | string | null {
+  if (!td) return null;
+  const t = (td.textContent ?? '').replace(/\s+/g, ' ').trim();
+  if (!t || t === '—' || t === '-') return null;
+  let m = t.match(/^([−-])?\$\s?([\d.,]+)\s?M/); if (m) return (m[1] ? -1 : 1) * parseFloat(m[2].replace(',', ''));
+  m = t.match(/^(\d+)'(\d+)"/); if (m) return +m[1] * 12 + +m[2];
+  m = t.match(/^(\d+)-(\d+)(\s|$)/); if (m) { const a = +m[1], b = +m[2]; return a + b ? a / (a + b) + a * 1e-6 : 0; }
+  m = t.match(/^([+−-]?\d+(?:[.,]\d+)?)/); if (m && /^[+−-]?[\d.,]+(\s?%|\s|$|×| PJ| min)/.test(t)) return parseFloat(m[1].replace('−', '-').replace(',', '.'));
+  return t.toLowerCase();
+}
+function sortTable(tbl: HTMLTableElement, col: number, dir: number) {
+  const ths = tbl.tHead?.rows[0]?.cells; if (!ths) return;
+  [...ths].forEach((th, i) => { th.dataset.sorted = i === col ? (dir > 0 ? 'asc' : 'desc') : ''; });
+  for (const tb of [...tbl.tBodies]) {
+    const rows = [...tb.rows]; const fixed = rows.filter(r => r.dataset.fixed); const rest = rows.filter(r => !r.dataset.fixed);
+    rest.sort((a, b) => {
+      const x = cellVal(a.cells[col]), y = cellVal(b.cells[col]);
+      if (x === null && y === null) return 0; if (x === null) return 1; if (y === null) return -1;
+      if (typeof x === 'number' && typeof y === 'number') return (x - y) * dir;
+      return String(x).localeCompare(String(y), 'es') * dir;
+    });
+    rows.forEach(r => r.classList.remove('cut', 'cut2'));
+    for (const r of [...rest, ...fixed]) tb.appendChild(r);
+  }
+}
+function applySorts(root: ParentNode) {
+  const st: Record<string, [number, number]> = S.ui.tsort ?? {};
+  root.querySelectorAll<HTMLTableElement>('table.t[data-sk]').forEach(t => { const v = st[t.dataset.sk!]; if (v) sortTable(t, v[0], v[1]); });
+}
+
 export function bind() {
+  document.addEventListener('click', e => {
+    const th = (e.target as HTMLElement).closest('th') as HTMLTableCellElement | null;
+    if (!th || th.dataset.a || th.querySelector('[data-a]')) return;
+    const tbl = th.closest('table.t[data-sk]') as HTMLTableElement | null; if (!tbl) return;
+    const col = th.cellIndex; const sk = tbl.dataset.sk!;
+    S.ui.tsort ??= {};
+    const prev = S.ui.tsort[sk] as [number, number] | undefined;
+    // primer clic: números de mayor a menor y textos de A a Z
+    const sample = [...tbl.tBodies].flatMap(b => [...b.rows]).map(r => cellVal(r.cells[col])).find(v => v !== null);
+    const dir = prev && prev[0] === col ? -prev[1] : typeof sample === 'number' ? -1 : 1;
+    S.ui.tsort[sk] = [col, dir];
+    // todas las tablas con la misma clave (por ejemplo, los dos equipos del box score)
+    document.querySelectorAll<HTMLTableElement>(`table.t[data-sk="${sk}"]`).forEach(t => sortTable(t, col, dir));
+  });
   document.addEventListener('click', async e => {
     const t = e.target as HTMLElement;
     if (t.closest('[data-stop]') && !t.closest('[data-a]')) return;
