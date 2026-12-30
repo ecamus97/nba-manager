@@ -78,12 +78,20 @@ export class Court {
     });
     return target;
   }
-  transitionTo(off: number) {
-    // contraataque: todos corren hacia el aro del que ataca
+  transitionTo(off: number, handler?: number | null) {
+    // contraataque: el que lleva la pelota va por el centro, dos corren por las bandas y el resto llega atrás;
+    // la defensa repliega: dos llegan a cubrir el aro y los demás corren detrás de la jugada
     const B = this.basket(off), d = this.dir(off);
     const target = new Map<number, Pt>();
-    this.lineups[off].forEach((id, i) => target.set(id, { x: B.x - d * (6 + i * 5), y: W / 2 + (i - 2) * 7 }));
-    this.lineups[1 - off].forEach((id, i) => target.set(id, { x: B.x - d * (10 + i * 6), y: W / 2 + (i - 2) * 6 }));
+    const offIds = this.lineups[off].slice(); const h = handler != null && offIds.includes(handler) ? handler : offIds[0];
+    const order = [h, ...offIds.filter(id => id !== h)];
+    const oSpots: Pt[] = [{ x: B.x - d * 16, y: W / 2 }, { x: B.x - d * 8, y: W / 2 - 17 }, { x: B.x - d * 8, y: W / 2 + 17 }, { x: B.x - d * 30, y: W / 2 - 8 }, { x: B.x - d * 40, y: W / 2 + 6 }];
+    order.forEach((id, i) => target.set(id, oSpots[i]));
+    const defIds = this.lineups[1 - off];
+    const dSpots: Pt[] = [{ x: B.x - d * 5, y: W / 2 + 2 }, { x: B.x - d * 11, y: W / 2 - 6 }, { x: B.x - d * 22, y: W / 2 + 9 }, { x: B.x - d * 33, y: W / 2 - 4 }, { x: B.x - d * 44, y: W / 2 + 12 }];
+    // los defensores más cercanos al aro propio son los que alcanzan a llegar
+    const sorted = defIds.slice().sort((a, b) => Math.abs((this.pos.get(a)?.x ?? L / 2) - B.x) - Math.abs((this.pos.get(b)?.x ?? L / 2) - B.x));
+    sorted.forEach((id, i) => target.set(id, dSpots[i]));
     return target;
   }
 
@@ -118,7 +126,11 @@ export class Court {
     const st: { t: number; to: Map<number, Pt>; ball: Ball }[] = [];
     let holder: number | null = this.holder != null && this.lineups.flat().includes(this.holder) ? this.holder : null;
     let ballAt: Pt = { ...this.ball };
-    const add = (t: number, to: Map<number, Pt>, ball: Ball) => { st.push({ t, to, ball }); cur = to; if (ball.kind === 'hold') { holder = ball.pid; ballAt = this.holderPos(ball.pid, to); } else { holder = null; ballAt = { ...ball.to }; } };
+    const SPEED = 23; // pies por segundo: velocidad máxima de carrera de un jugador
+    const add = (t: number, to: Map<number, Pt>, ball: Ball) => {
+      let far = 0; for (const [id, p] of to) { const q = cur.get(id); if (q) far = Math.max(far, Math.hypot(p.x - q.x, p.y - q.y)); }
+      t = Math.max(t, far / SPEED);
+      st.push({ t, to, ball }); cur = to; if (ball.kind === 'hold') { holder = ball.pid; ballAt = this.holderPos(ball.pid, to); } else { holder = null; ballAt = { ...ball.to }; } };
     const hold = (pid: number | null | undefined): Ball => ({ kind: 'hold', pid: pid ?? null });
     const fly = (from: Pt, to: Pt, arc: number, miss = false, fromPid: number | null = null, toPid: number | null = null): Ball => ({ kind: 'fly', from, to, arc, miss, fromPid, toPid });
     /** pase de quien tiene la pelota a `to` (que llega a `dest`) */
@@ -130,7 +142,7 @@ export class Court {
     const bringUp = () => {
       if (this.fastBreak) {
         const h = mine(holder) ? holder! : pg;
-        const run = this.transitionTo(off);
+        const run = this.transitionTo(off, mine(holder) ? holder : pg);
         if (!mine(holder)) { const mid = new Map(cur); for (const [id, p] of run) { const c = cur.get(id) ?? p; mid.set(id, { x: lerp(c.x, p.x, 0.3), y: lerp(c.y, p.y, 0.3) }); } pass(h, mid, 0.5); }
         add(1.2, run, hold(h));
         return;
