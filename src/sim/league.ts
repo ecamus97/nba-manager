@@ -54,6 +54,16 @@ export class World {
   constructor(s: WorldState) {
     this.s = s; this.rng = new RNG(s.rng || s.seed);
     this.reindex();
+    // partidas antiguas: jugadores con equipo pero sin número
+    for (const p of this.s.players) if (p.team && !p.retired && !p.num) this.giveNumber(p, p.team);
+  }
+  /** Número de camiseta libre en el equipo (mantiene el suyo si está disponible) */
+  giveNumber(p: Player, team: string) {
+    const used = new Set(this.s.players.filter(x => x.team === team && x !== p && !x.retired).map(x => x.num));
+    if (p.num && !used.has(p.num)) return;
+    const fav = ['0', '1', '2', '3', '4', '5', '7', '8', '9', '10', '11', '12', '13', '14', '15', '17', '20', '21', '22', '23', '24', '25', '30', '31', '32', '33', '34', '35', '40', '41', '44', '45', '50', '55', '77'];
+    const free = fav.filter(n => !used.has(n));
+    p.num = free.length ? free[this.rng.int(Math.min(free.length, 12))] : String(51 + this.rng.int(49));
   }
   reindex() { this.pmap.clear(); for (const p of this.s.players) this.pmap.set(p.id, p); this.strengthCache.clear(); }
   invalidate() { this.strengthCache.clear(); }
@@ -415,7 +425,7 @@ export class World {
     pr.drafted = { team: slot.team, pk: slot.pk }; slot.pid = pr.p.id;
     const p = pr.p; const dy = this.s.year + 1;
     p.draft = { year: dy, rd: slot.pk <= 30 ? 1 : 2, pk: slot.pk, team: slot.team };
-    p.team = slot.team; p.bird = 0;
+    p.team = slot.team; p.bird = 0; this.giveNumber(p, slot.team);
     p.contract = slot.pk <= 30 ? { sal: rookieScale(slot.pk, dy), start: dy, rookie: true } : { sal: [minSalary(0, dy), minSalary(1, dy)], start: dy, rookie: true };
     this.s.players.push(p); this.pmap.set(p.id, p);
     // se quita del pick que tenía el equipo
@@ -522,7 +532,7 @@ export class World {
   sign(p: Player, team: string, sal: number, years: number, start: number) {
     const c = this.cap(start); const pay = this.payroll(team, start);
     if (pay + sal > c.cap && sal > minSalary(p.exp, start) + 0.01) this.s.teams[team].fin.mleUsed = 1;
-    p.team = team; p.contract = contractFrom(sal, years, start); p.bird = 0; p.mood = 70;
+    p.team = team; p.contract = contractFrom(sal, years, start); p.bird = 0; p.mood = 70; this.giveNumber(p, team);
     this.logMove('fa', p, p.last ?? null, team, sal, years);
     if (p.ovr >= 76 || this.isUser(team)) this.news(`✍️ ${TEAM[team].city} ${TEAM[team].name} firma a ${fullName(p)} (${p.ovr}): ${years} año${years > 1 ? 's' : ''}, ${sal.toFixed(1)} M$ por temporada.`, 'fa', team, { title: `${TEAM[team].name} se refuerza con ${fullName(p)}`, body: `${fullName(p)} (${p.ovr}, ${age(p, start)} años) firma por ${years} año${years > 1 ? 's' : ''} y ${sal.toFixed(1)} M$ por temporada${p.last && p.last !== team ? `. Llega desde ${TEAM[p.last].name}` : ''}.`, pid: p.id, big: p.ovr >= 84 });
     this.invalidate();
@@ -584,6 +594,7 @@ export class World {
   executeTrade(a: string, b: string, aPlayers: Player[], bPlayers: Player[], aPicks: Pick[], bPicks: Pick[]) {
     for (const p of aPlayers) { p.team = b; p.bird = 0; }
     for (const p of bPlayers) { p.team = a; p.bird = 0; }
+    for (const p of [...aPlayers, ...bPlayers]) this.giveNumber(p, p.team!);
     const A = this.s.teams[a], B = this.s.teams[b];
     A.picks = A.picks.filter(k => !aPicks.includes(k)); B.picks.push(...aPicks);
     B.picks = B.picks.filter(k => !bPicks.includes(k)); A.picks.push(...bPicks);
