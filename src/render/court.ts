@@ -4,7 +4,7 @@ import type { GEvent } from '../sim/engine';
 
 export interface CourtTeam { c1: string; c2: string; abbr: string; nums: Record<number, string>; logo?: string }
 interface Pt { x: number; y: number }
-type Ball = { kind: 'hold'; pid: number | null } | { kind: 'fly'; from: Pt; to: Pt; arc: number; miss?: boolean };
+type Ball = { kind: 'hold'; pid: number | null } | { kind: 'fly'; from: Pt; to: Pt; arc: number; miss?: boolean; fromPid?: number | null; toPid?: number | null };
 interface Stage { end: number; to: Map<number, Pt>; ball: Ball }
 
 const L = 94, W = 50;          // pies
@@ -92,7 +92,8 @@ export class Court {
   holderPos(id: number | null | undefined, m: Map<number, Pt>): Pt { const p = id != null ? m.get(id) : undefined; return p ? { x: p.x + 0.9, y: p.y - 0.6 } : { ...this.ball }; }
 
   /** ¿Este evento abre una posesión nueva para el equipo `team`? */
-  isNewPoss(e: GEvent) { return (e.kind === 'shot' || e.kind === 'to') && this.off !== e.team; }
+  setUp = false; // el equipo en ataque ya está armado en media cancha
+  isNewPoss(e: GEvent) { return (e.kind === 'shot' || e.kind === 'to') && (this.off !== e.team || !this.setUp); }
 
   /** Movimiento sin balón: cortes y bloqueos alrededor de la formación */
   private jitter(base: Map<number, Pt>, off: number, keep: (number | null | undefined)[]) {
@@ -119,9 +120,9 @@ export class Court {
     let ballAt: Pt = { ...this.ball };
     const add = (t: number, to: Map<number, Pt>, ball: Ball) => { st.push({ t, to, ball }); cur = to; if (ball.kind === 'hold') { holder = ball.pid; ballAt = this.holderPos(ball.pid, to); } else { holder = null; ballAt = { ...ball.to }; } };
     const hold = (pid: number | null | undefined): Ball => ({ kind: 'hold', pid: pid ?? null });
-    const fly = (from: Pt, to: Pt, arc: number, miss = false): Ball => ({ kind: 'fly', from, to, arc, miss });
+    const fly = (from: Pt, to: Pt, arc: number, miss = false, fromPid: number | null = null, toPid: number | null = null): Ball => ({ kind: 'fly', from, to, arc, miss, fromPid, toPid });
     /** pase de quien tiene la pelota a `to` (que llega a `dest`) */
-    const pass = (to: number, dest: Map<number, Pt>, t = 0.55) => add(t, dest, fly(holder != null ? this.holderPos(holder, cur) : { ...ballAt }, this.holderPos(to, dest), 1.1));
+    const pass = (to: number, dest: Map<number, Pt>, t = 0.55) => add(t, dest, fly(holder != null ? this.holderPos(holder, cur) : { ...ballAt }, this.holderPos(to, dest), 1.1, false, holder, to));
     const newPoss = this.isNewPoss(e);
     const mine = (id: number | null) => id != null && this.lineups[off].includes(id);
     const pg = this.lineups[off][0];
@@ -142,6 +143,7 @@ export class Court {
       }
       add(1.7, this.formation(off), hold(holder ?? pg));
     };
+    const wasNew = newPoss;
     switch (e.kind) {
       case 'shot': {
         const a = (e.ang ?? 0) * Math.PI / 180; const r = e.dist ?? 10;
@@ -187,9 +189,9 @@ export class Court {
           if (holder !== shooter) pass(shooter, m, 0.6); else add(0.5, m, hold(shooter));
         }
         const from = this.holderPos(shooter, cur);
-        add(e.shot === 'dunk' ? 0.45 : r > 20 ? 0.95 : r > 8 ? 0.8 : 0.55, cur, fly(from, { x: B.x, y: B.y }, e.shot === 'dunk' ? 1.2 : r > 20 ? 7 : r > 8 ? 5 : 2.5, !e.made));
+        add(e.shot === 'dunk' ? 0.45 : r > 20 ? 0.95 : r > 8 ? 0.8 : 0.55, cur, fly(from, { x: B.x, y: B.y }, e.shot === 'dunk' ? 1.2 : r > 20 ? 7 : r > 8 ? 5 : 2.5, !e.made, shooter));
         if (e.made) this.flash = { text: e.shot === 'three' ? '+3' : '+2', color: this.teams[off].c1, t: 0, x: B.x - d * 7, y: B.y - 8 };
-        this.off = off; this.fastBreak = false;
+        this.off = off; this.fastBreak = false; this.setUp = true; void wasNew;
         break;
       }
       case 'reb': {
@@ -201,9 +203,9 @@ export class Court {
         const box = new Map(cur);
         for (const ids of this.lineups) for (const id of ids) { const p = cur.get(id); if (p) box.set(id, { x: lerp(p.x, Bb.x, 0.3), y: lerp(p.y, Bb.y, 0.3) }); }
         if (e.pid != null) box.set(e.pid, { x: p2.x - 0.9, y: p2.y + 0.6 });
-        add(0.9, box, fly({ x: Bb.x, y: Bb.y }, { ...p2 }, 3));
+        add(0.9, box, fly({ x: Bb.x, y: Bb.y }, { ...p2 }, 3, false, null, e.pid ?? null));
         add(0.3, box, hold(e.pid));
-        this.off = e.team; this.fastBreak = !!e.fb;
+        this.setUp = offR && this.setUp; this.off = e.team; this.fastBreak = !!e.fb;
         break;
       }
       case 'to': {
@@ -218,7 +220,7 @@ export class Court {
           const hp = this.holderPos(holder, cur);
           add(0.7, cur, fly(hp, { x: Math.max(3, Math.min(L - 3, hp.x - d * (4 + Math.random() * 6))), y: hp.y < W / 2 ? -0.6 : W + 0.6 }, 1));
         }
-        this.off = 1 - off; this.fastBreak = steal;
+        this.off = 1 - off; this.fastBreak = steal; this.setUp = false;
         break;
       }
       case 'ft': {
@@ -229,9 +231,9 @@ export class Court {
         const first = !(this.ev0 && this.ev0.kind === 'ft' && this.ev0.pid === e.pid);
         if (first) { const near = this.holderPos(e.pid, lane); add(1.1, lane, holder != null && holder !== e.pid ? fly(this.holderPos(holder, cur), near, 1) : hold(e.pid)); }
         add(0.35, lane, hold(e.pid));
-        add(0.75, lane, fly({ x: ftl.x + 0.9, y: ftl.y - 0.6 }, { x: B.x, y: B.y }, 4, !e.made));
+        add(0.75, lane, fly({ x: ftl.x + 0.9, y: ftl.y - 0.6 }, { x: B.x, y: B.y }, 4, !e.made, e.pid ?? null));
         if (e.made) this.flash = { text: '+1', color: this.teams[off].c1, t: 0, x: B.x - d * 7, y: B.y - 8 };
-        this.off = off; this.fastBreak = false;
+        this.off = off; this.fastBreak = false; this.setUp = true;
         break;
       }
       case 'period': case 'tip': {
@@ -240,7 +242,7 @@ export class Court {
         this.ball = { x: L / 2, y: W / 2 }; ballAt = { ...this.ball }; holder = null;
         add(e.kind === 'tip' ? 0.6 : 1.4, jump, fly({ x: L / 2, y: W / 2 }, { x: L / 2, y: W / 2 }, 0));
         if (e.kind === 'tip') add(0.7, jump, fly({ x: L / 2, y: W / 2 }, { x: L / 2 + this.dir(e.team) * 6, y: W / 2 }, 6));
-        this.off = -1; this.fastBreak = false;
+        this.off = -1; this.fastBreak = false; this.setUp = false;
         break;
       }
       default: {
@@ -325,6 +327,9 @@ export class Court {
     const e = ease(lk);
     const fromMap = si > 0 ? this.stages[si - 1].to : this.startPos;
     if (stg) for (const [id, t] of stg.to) { const f = fromMap.get(id) ?? this.startPos.get(id) ?? t; this.pos.set(id, { x: lerp(f.x, t.x, e), y: lerp(f.y, t.y, e) }); }
+    // jugador destacado: quien tiene la pelota (o la lanza / la recibe en un pase)
+    const bb = stg?.ball;
+    const hl = !bb ? null : bb.kind === 'hold' ? bb.pid : lk < 0.5 ? (bb.fromPid ?? bb.toPid ?? null) : (bb.toPid ?? (lk < 0.75 ? bb.fromPid ?? null : null));
     const wob = now / 600;
     for (let t = 0; t < 2; t++) {
       const tm = this.teams[t];
@@ -335,7 +340,7 @@ export class Court {
         g.fillStyle = 'rgba(0,0,0,0.3)'; g.beginPath(); g.ellipse(x + s * 0.3, y + s * 0.5, s * 1.35, s * 0.8, 0, 0, Math.PI * 2); g.fill();
         g.fillStyle = tm.c1; g.beginPath(); g.arc(x, y, s * 1.35, 0, Math.PI * 2); g.fill();
         g.lineWidth = s * 0.32; g.strokeStyle = tm.c2; g.stroke();
-        if (this.ev && (this.ev.pid === id)) { g.lineWidth = s * 0.25; g.strokeStyle = 'rgba(255,255,255,0.9)'; g.beginPath(); g.arc(x, y, s * 2, 0, Math.PI * 2); g.stroke(); }
+        if (hl === id) { g.lineWidth = s * 0.25; g.strokeStyle = 'rgba(255,255,255,0.9)'; g.beginPath(); g.arc(x, y, s * 2, 0, Math.PI * 2); g.stroke(); }
         g.fillStyle = textColor(tm.c1); g.font = `800 ${s * 1.3}px Oswald, Impact, sans-serif`; g.textAlign = 'center'; g.textBaseline = 'middle';
         g.fillText(tm.nums[id] ?? '', x, y + s * 0.05);
       }
