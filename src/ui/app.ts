@@ -178,6 +178,7 @@ export async function simUntil(stop: (w: World) => boolean, label: string, maxSt
   const w = W(); S.busy = true; S.stopReq = false; S.progress = label; render();
   const c0 = C(); const team0 = c0.team, club0 = c0.clubless;
   let n = 0; const startDay = w.s.day;
+  const watch = faSnapshot();
   try {
     while (n < maxSteps && !S.stopReq) {
       const ph0 = w.s.phase;
@@ -191,6 +192,7 @@ export async function simUntil(stop: (w: World) => boolean, label: string, maxSt
     }
   } finally { S.busy = false; }
   checkAlerts(); render();
+  faReport(watch);
 }
 const phaseDate = () => { const w = W(); return ['regular', 'playin', 'playoffs'].includes(w.s.phase) ? dayLabel(w.s.year, w.s.day) : PHASE_NAME[w.s.phase]; };
 
@@ -220,6 +222,28 @@ function seasonEndModal() {
       <div class="row" style="margin-top:10px;gap:20px"><div><div class="lab">Confianza</div><div class="kpi">${Math.round(res.boardBefore)} → ${Math.round(c.board)}</div></div><div><div class="lab">Reputación</div><div class="kpi">${res.rep[0]} → ${res.rep[1]}</div></div></div>
       ${res.fired ? '<p class="bad" style="margin-top:10px"><b>La directiva decidió despedirte.</b></p>' : ''}</div>` : ''}
     <div class="btns" style="justify-content:center;margin-top:16px"><button class="btn pri big" data-a="closeModal">Ir a la lotería del draft</button><button class="btn" data-a="go" data-s="history">Ver premios</button></div>`);
+}
+
+// ---------- resultado de las ofertas en la agencia libre ----------
+type FAWatch = { pid: number; sal: number; years: number }[];
+function faSnapshot(): FAWatch {
+  const w = W(); const c = C(); if (c.sim || c.clubless || !w.s.fa) return [];
+  return w.s.fa.offers.filter(o => o.team === c.team).map(o => ({ pid: o.pid, sal: o.sal, years: o.years }));
+}
+function faReport(before: FAWatch) {
+  if (!before.length) return;
+  const w = W(); const mine = me(); const open = w.s.phase === 'fa';
+  const rows: string[] = [];
+  for (const o of before) {
+    const p = w.s.players.find(x => x.id === o.pid); if (!p) continue;
+    const still = open && w.s.fa!.offers.some(x => x.pid === o.pid && x.team === mine);
+    if (p.team === mine) rows.push(`<div class="row" style="padding:10px 0;border-bottom:1px solid var(--line)"><span style="font-size:26px">✅</span>${badge(mine, 34)}<div class="grow"><b class="click" data-a="player" data-id="${p.id}">${esc(p.fn)} ${esc(p.ln)}</b> <span class="muted">(${p.ovr})</span><div class="small good">¡Aceptó tu oferta! ${o.years} año${o.years > 1 ? 's' : ''} por ${money(o.sal)} por temporada.</div></div></div>`);
+    else if (p.team) { const ct = p.contract; rows.push(`<div class="row" style="padding:10px 0;border-bottom:1px solid var(--line)"><span style="font-size:26px">❌</span>${badge(p.team, 34)}<div class="grow"><b class="click" data-a="player" data-id="${p.id}">${esc(p.fn)} ${esc(p.ln)}</b> <span class="muted">(${p.ovr})</span><div class="small bad">Firmó con ${esc(TEAM[p.team].city)} ${esc(TEAM[p.team].name)}${ct ? `: ${ct.sal.length} año${ct.sal.length > 1 ? 's' : ''} por ${money(ct.sal[0])}` : ''}. Tu oferta era de ${money(o.sal)} × ${o.years}.</div></div></div>`); }
+    else if (!still) rows.push(`<div class="row" style="padding:10px 0;border-bottom:1px solid var(--line)"><span style="font-size:26px">🤷</span><div class="grow"><b class="click" data-a="player" data-id="${p.id}">${esc(p.fn)} ${esc(p.ln)}</b> <span class="muted">(${p.ovr})</span><div class="small muted">No aceptó tu oferta (${money(o.sal)} × ${o.years}) y ${open ? 'la retiró de la mesa' : 'sigue sin equipo al cierre de la agencia libre: puedes ficharlo al mínimo durante la temporada'}.</div></div></div>`);
+  }
+  if (!rows.length) return;
+  queueModal(() => modal(`<div class="lab">Agencia libre${open ? ` · día ${w.s.fa!.day}` : ' · cierre'}</div><h2 style="margin-bottom:8px">Respuesta a tus ofertas</h2>${rows.join('')}
+    <div class="btns" style="justify-content:flex-end;margin-top:14px">${open ? '<button class="btn" data-a="go" data-s="fa">Ver agencia libre</button>' : ''}<button class="btn pri" data-a="closeModal">Seguir</button></div>`));
 }
 
 // ---------- acciones ----------
