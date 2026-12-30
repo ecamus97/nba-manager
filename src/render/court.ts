@@ -24,7 +24,7 @@ export class Court {
   pos = new Map<number, Pt>(); from = new Map<number, Pt>(); to = new Map<number, Pt>();
   ball: Pt = { x: L / 2, y: W / 2 }; ballFrom: Pt = { x: L / 2, y: W / 2 }; ballTo: Pt = { x: L / 2, y: W / 2 };
   arc = 0; holder: number | null = null;
-  t0 = 0; dur = 1; ev: GEvent | null = null; flash: { text: string; color: string; t: number } | null = null;
+  t0 = 0; dur = 1; ev: GEvent | null = null; flash: { text: string; color: string; t: number; x: number; y: number } | null = null;
   scale = 10; ox = 0; oy = 0; raf = 0; floor: HTMLCanvasElement | null = null;
   q = 1; logo: HTMLImageElement | null = null;
 
@@ -88,62 +88,137 @@ export class Court {
   }
 
   /** Etapas de la animación de un evento: cada una lleva a los jugadores a sus posiciones y mueve la pelota */
-  stages: Stage[] = []; startPos = new Map<number, Pt>(); off = -1;
+  stages: Stage[] = []; startPos = new Map<number, Pt>(); off = -1; fastBreak = false; total = 1;
   holderPos(id: number | null | undefined, m: Map<number, Pt>): Pt { const p = id != null ? m.get(id) : undefined; return p ? { x: p.x + 0.9, y: p.y - 0.6 } : { ...this.ball }; }
 
   /** ¿Este evento abre una posesión nueva para el equipo `team`? */
   isNewPoss(e: GEvent) { return (e.kind === 'shot' || e.kind === 'to') && this.off !== e.team; }
 
-  play(e: GEvent, dur: number) {
-    this.ev = e; this.dur = Math.max(0.05, dur); this.t0 = performance.now(); this.q = e.q;
+  /** Movimiento sin balón: cortes y bloqueos alrededor de la formación */
+  private jitter(base: Map<number, Pt>, off: number, keep: (number | null | undefined)[]) {
+    const m = new Map(base); const B = this.basket(off);
+    this.lineups[off].forEach((id, i) => {
+      if (keep.includes(id)) return; const p = base.get(id); if (!p) return;
+      const nx = Math.max(2, Math.min(L - 2, p.x + (Math.random() - 0.5) * 8)), ny = Math.max(2, Math.min(W - 2, p.y + (Math.random() - 0.5) * 9));
+      m.set(id, { x: nx, y: ny });
+      const dfd = this.lineups[1 - off][i]; if (dfd != null) m.set(dfd, { x: lerp(nx, B.x, 0.25), y: lerp(ny, B.y, 0.25) });
+    });
+    return m;
+  }
+
+  /** Planifica la animación de un evento y devuelve su duración en segundos (a velocidad 1×) */
+  play(e: GEvent, speed: number): number {
+    this.ev = e; this.t0 = performance.now(); this.q = e.q;
     if (e.lineups) this.setLineups(e.lineups);
     this.startPos = new Map([...this.pos].map(([k, v]) => [k, { ...v }]));
-    this.ballFrom = { ...this.ball };
     const off = e.team; const B = this.basket(off); const d = this.dir(off);
-    const cur = new Map(this.pos);
+    let cur = new Map(this.pos);
+    for (const ids of this.lineups) for (const id of ids) if (!cur.has(id)) cur.set(id, { x: L / 2, y: W + 1.5 });
+    const st: { t: number; to: Map<number, Pt>; ball: Ball }[] = [];
+    let holder: number | null = this.holder != null && this.lineups.flat().includes(this.holder) ? this.holder : null;
+    let ballAt: Pt = { ...this.ball };
+    const add = (t: number, to: Map<number, Pt>, ball: Ball) => { st.push({ t, to, ball }); cur = to; if (ball.kind === 'hold') { holder = ball.pid; ballAt = this.holderPos(ball.pid, to); } else { holder = null; ballAt = { ...ball.to }; } };
     const hold = (pid: number | null | undefined): Ball => ({ kind: 'hold', pid: pid ?? null });
     const fly = (from: Pt, to: Pt, arc: number, miss = false): Ball => ({ kind: 'fly', from, to, arc, miss });
-    const st: Stage[] = [];
+    /** pase de quien tiene la pelota a `to` (que llega a `dest`) */
+    const pass = (to: number, dest: Map<number, Pt>, t = 0.55) => add(t, dest, fly(holder != null ? this.holderPos(holder, cur) : { ...ballAt }, this.holderPos(to, dest), 1.1));
     const newPoss = this.isNewPoss(e);
+    const mine = (id: number | null) => id != null && this.lineups[off].includes(id);
+    const pg = this.lineups[off][0];
+    /** subir la pelota: saque si hace falta y transición hasta la media cancha de ataque */
+    const bringUp = () => {
+      if (this.fastBreak) {
+        const h = mine(holder) ? holder! : pg;
+        const run = this.transitionTo(off);
+        if (!mine(holder)) { const mid = new Map(cur); for (const [id, p] of run) { const c = cur.get(id) ?? p; mid.set(id, { x: lerp(c.x, p.x, 0.3), y: lerp(c.y, p.y, 0.3) }); } pass(h, mid, 0.5); }
+        add(1.2, run, hold(h));
+        return;
+      }
+      if (!mine(holder)) {
+        // saque de fondo tras canasta o pelota suelta: el base la recibe y arranca
+        const start = new Map(cur); const P = start.get(pg); const back = this.basket(1 - off);
+        start.set(pg, { x: lerp(P?.x ?? L / 2, back.x - this.dir(1 - off) * -10, 0.5), y: W / 2 + 6 });
+        pass(pg, start, 0.6);
+      }
+      add(1.7, this.formation(off), hold(holder ?? pg));
+    };
     switch (e.kind) {
       case 'shot': {
         const a = (e.ang ?? 0) * Math.PI / 180; const r = e.dist ?? 10;
-        const spot = { x: B.x - d * Math.cos(a) * r, y: B.y + Math.sin(a) * r };
-        const pg = this.lineups[off][0];
-        const passer = e.pid2 ?? pg;
-        if (newPoss) {
-          // subir la pelota: todos a la media cancha de ataque, el base con el balón
-          const setup = this.formation(off);
-          st.push({ end: 0.42, to: setup, ball: hold(pg) });
+        const at = (rr: number) => ({ x: B.x - d * Math.cos(a) * rr, y: Math.max(2, Math.min(W - 2, B.y + Math.sin(a) * rr)) });
+        const spot = at(r); const shooter = e.pid ?? pg; const assist = e.pid2 ?? null;
+        const dfdOf = (id: number) => this.lineups[1 - off][this.lineups[off].indexOf(id)];
+        const guard = (m: Map<number, Pt>, id: number, p: Pt, k = 0.22) => { const dd = dfdOf(id); if (dd != null) m.set(dd, { x: lerp(p.x, B.x, k), y: lerp(p.y, B.y, k) }); return m; };
+        if (newPoss) bringUp();
+        const fast = this.fastBreak && newPoss;
+        if (!mine(holder)) holder = pg;
+        // circulación: pases entre compañeros antes de la jugada final
+        if (!fast) {
+          const n = e.shot === 'three' ? 1 + Math.floor(Math.random() * 3) : e.shot === 'mid' ? 1 + Math.floor(Math.random() * 2) : Math.floor(Math.random() * 3);
+          for (let i = 0; i < n; i++) {
+            const opts = this.lineups[off].filter(id => id !== holder && id !== shooter);
+            const to = opts[Math.floor(Math.random() * opts.length)]; if (to == null) break;
+            pass(to, this.jitter(cur, off, [to]));
+          }
         }
-        const before = st.length ? st[st.length - 1].to : cur;
-        const set2 = this.formation(off, e.pid != null ? { [e.pid]: spot } : {});
-        if (e.pid != null) { const i = this.lineups[off].indexOf(e.pid); const dfd = this.lineups[1 - off][i]; if (dfd != null) set2.set(dfd, { x: lerp(spot.x, B.x, 0.15), y: lerp(spot.y, B.y, 0.15) }); }
-        const from = passer !== e.pid ? this.holderPos(passer, before) : this.holderPos(e.pid, set2);
-        st.push({ end: newPoss ? 0.66 : 0.4, to: set2, ball: passer !== e.pid && e.shot !== 'dunk' ? fly(from, { ...spot }, 1.2) : hold(e.pid) });
-        st.push({ end: 1, to: set2, ball: fly({ ...spot }, { x: B.x, y: B.y }, e.shot === 'dunk' ? 1.2 : r > 20 ? 7 : r > 8 ? 5 : 2.5, !e.made) });
-        if (e.made) this.flash = { text: e.shot === 'three' ? '+3' : '+2', color: this.teams[off].c1, t: 0 };
-        this.off = off;
+        const finalPasser = assist != null && mine(assist) ? assist : null;
+        if (finalPasser != null && holder !== finalPasser && holder !== shooter) pass(finalPasser, this.jitter(cur, off, [finalPasser]));
+        if (e.shot === 'rim' || e.shot === 'dunk') {
+          const near = at(Math.min(r, 3));
+          if (finalPasser != null && holder !== shooter) {
+            // corte al aro: recibe el pase ya cerca del canasto
+            const cut = guard(new Map(cur), shooter, near, 0.1); cut.set(shooter, near);
+            pass(shooter, cut, 0.8);
+          } else {
+            // penetración: recibe en el perímetro y entra botando
+            const catchP = at(fast ? 12 : 19);
+            if (holder !== shooter) { const m = guard(new Map(cur), shooter, catchP); m.set(shooter, catchP); pass(shooter, m, 0.55); }
+            const drive = guard(new Map(cur), shooter, near, 0.05); drive.set(shooter, near);
+            add(fast ? 0.6 : 0.9, drive, hold(shooter));
+          }
+        } else if (e.shot === 'mid') {
+          // recibe un poco más afuera y lanza tras uno o dos botes
+          const catchP = at(r + 5);
+          if (holder !== shooter) { const m = guard(new Map(cur), shooter, catchP); m.set(shooter, catchP); pass(shooter, m, 0.55); }
+          const pull = guard(new Map(cur), shooter, spot, 0.15); pull.set(shooter, spot);
+          add(0.5, pull, hold(shooter));
+        } else {
+          const m = guard(new Map(cur), shooter, spot, 0.18); m.set(shooter, spot);
+          if (holder !== shooter) pass(shooter, m, 0.6); else add(0.5, m, hold(shooter));
+        }
+        const from = this.holderPos(shooter, cur);
+        add(e.shot === 'dunk' ? 0.45 : r > 20 ? 0.95 : r > 8 ? 0.8 : 0.55, cur, fly(from, { x: B.x, y: B.y }, e.shot === 'dunk' ? 1.2 : r > 20 ? 7 : r > 8 ? 5 : 2.5, !e.made));
+        if (e.made) this.flash = { text: e.shot === 'three' ? '+3' : '+2', color: this.teams[off].c1, t: 0, x: B.x - d * 7, y: B.y - 8 };
+        this.off = off; this.fastBreak = false;
         break;
       }
       case 'reb': {
         const offR = e.text.startsWith('Rebote ofensivo');
         const att = offR ? e.team : 1 - e.team;
         const Bb = this.basket(att);
-        const p2 = { x: Bb.x - this.dir(att) * (4 + Math.random() * 4), y: Bb.y + (Math.random() - 0.5) * 12 };
-        const box = this.formation(att, e.pid != null ? { [e.pid]: p2 } : {});
-        if (e.pid != null) box.set(e.pid, p2);
-        st.push({ end: 0.55, to: box, ball: fly({ x: Bb.x, y: Bb.y }, { ...p2 }, 3) });
-        st.push({ end: 1, to: e.fb ? this.transitionTo(e.team) : box, ball: hold(e.pid) });
-        this.off = e.team;
+        const p2 = { x: Bb.x - this.dir(att) * (4 + Math.random() * 5), y: Bb.y + (Math.random() - 0.5) * 12 };
+        // todos se acercan al aro a pelear el rebote (sin teletransportarse)
+        const box = new Map(cur);
+        for (const ids of this.lineups) for (const id of ids) { const p = cur.get(id); if (p) box.set(id, { x: lerp(p.x, Bb.x, 0.3), y: lerp(p.y, Bb.y, 0.3) }); }
+        if (e.pid != null) box.set(e.pid, { x: p2.x - 0.9, y: p2.y + 0.6 });
+        add(0.9, box, fly({ x: Bb.x, y: Bb.y }, { ...p2 }, 3));
+        add(0.3, box, hold(e.pid));
+        this.off = e.team; this.fastBreak = !!e.fb;
         break;
       }
       case 'to': {
         const steal = e.pid2 != null;
-        if (newPoss) st.push({ end: 0.4, to: this.formation(off), ball: hold(this.lineups[off][0]) });
-        const t2 = steal ? this.transitionTo(1 - off) : this.formation(1 - off);
-        st.push({ end: 1, to: t2, ball: steal ? hold(e.pid2) : fly(this.holderPos(e.pid ?? this.lineups[off][0], st.length ? st[0].to : cur), { x: L / 2 + (Math.random() - 0.5) * 30, y: Math.random() < 0.5 ? -0.5 : W + 0.5 }, 1) });
-        this.off = 1 - off;
+        if (newPoss) bringUp();
+        if (!mine(holder)) holder = e.pid ?? pg;
+        if (Math.random() < 0.6) { const opts = this.lineups[off].filter(id => id !== holder); const to = opts[Math.floor(Math.random() * opts.length)]; if (to != null) pass(to, this.jitter(cur, off, [to])); }
+        if (steal) {
+          const hp = this.holderPos(holder, cur); const m = new Map(cur); m.set(e.pid2!, { x: hp.x - 0.9, y: hp.y + 0.6 });
+          add(0.5, m, hold(e.pid2));
+        } else {
+          const hp = this.holderPos(holder, cur);
+          add(0.7, cur, fly(hp, { x: Math.max(3, Math.min(L - 3, hp.x - d * (4 + Math.random() * 6))), y: hp.y < W / 2 ? -0.6 : W + 0.6 }, 1));
+        }
+        this.off = 1 - off; this.fastBreak = steal;
         break;
       }
       case 'ft': {
@@ -151,28 +226,40 @@ export class Court {
         const lane = new Map<number, Pt>(); const side = [-1, 1];
         this.lineups[off].forEach((id, i) => lane.set(id, id === e.pid ? ftl : { x: B.x - d * (i < 2 ? 22 : 7 + (i - 2) * 3), y: W / 2 + side[i % 2] * (i < 2 ? 12 : 8) }));
         this.lineups[1 - off].forEach((id, i) => lane.set(id, { x: B.x - d * (i < 2 ? 20 : 5 + i * 3), y: W / 2 + side[(i + 1) % 2] * (i < 2 ? 14 : 8) }));
-        st.push({ end: 0.45, to: lane, ball: hold(e.pid) });
-        st.push({ end: 1, to: lane, ball: fly({ ...ftl }, { x: B.x, y: B.y }, 4, !e.made) });
-        this.off = off;
+        const first = !(this.ev0 && this.ev0.kind === 'ft' && this.ev0.pid === e.pid);
+        if (first) { const near = this.holderPos(e.pid, lane); add(1.1, lane, holder != null && holder !== e.pid ? fly(this.holderPos(holder, cur), near, 1) : hold(e.pid)); }
+        add(0.35, lane, hold(e.pid));
+        add(0.75, lane, fly({ x: ftl.x + 0.9, y: ftl.y - 0.6 }, { x: B.x, y: B.y }, 4, !e.made));
+        if (e.made) this.flash = { text: '+1', color: this.teams[off].c1, t: 0, x: B.x - d * 7, y: B.y - 8 };
+        this.off = off; this.fastBreak = false;
         break;
       }
       case 'period': case 'tip': {
         const jump = new Map<number, Pt>();
         this.lineups.forEach((ids, t) => ids.forEach((id, i) => jump.set(id, { x: L / 2 - (t === 0 ? 1 : -1) * (i === 4 ? 1.5 : 6 + i * 2.5), y: W / 2 + (i === 4 ? 0 : (i - 1.5) * 8) })));
-        st.push({ end: 1, to: jump, ball: e.kind === 'tip' ? fly({ x: L / 2, y: W / 2 }, { x: L / 2 + (e.team === 0 ? -6 : 6), y: W / 2 }, 6) : fly({ ...this.ball }, { x: L / 2, y: W / 2 }, 0) });
-        this.off = -1;
+        this.ball = { x: L / 2, y: W / 2 }; ballAt = { ...this.ball }; holder = null;
+        add(e.kind === 'tip' ? 0.6 : 1.4, jump, fly({ x: L / 2, y: W / 2 }, { x: L / 2, y: W / 2 }, 0));
+        if (e.kind === 'tip') add(0.7, jump, fly({ x: L / 2, y: W / 2 }, { x: L / 2 + this.dir(e.team) * 6, y: W / 2 }, 6));
+        this.off = -1; this.fastBreak = false;
         break;
       }
       default: {
         const keep = new Map(cur);
         // en un cambio, el que entra toma el lugar del que sale
         if (e.kind === 'sub' && e.pid != null && e.pid2 != null) { const spot = cur.get(e.pid2); if (spot) keep.set(e.pid, { ...spot }); }
-        for (const ids of this.lineups) for (const id of ids) if (!keep.has(id)) keep.set(id, { x: L / 2, y: W + 1.5 });
-        st.push({ end: 1, to: keep, ball: this.holder != null ? hold(this.holder) : fly({ ...this.ball }, { ...this.ball }, 0) });
+        add(e.kind === 'timeout' ? 1.2 : e.kind === 'sub' ? 0.5 : 0.7, keep, holder != null ? hold(holder) : fly({ ...ballAt }, { ...ballAt }, 0));
       }
     }
-    this.stages = st;
+    this.ev0 = e;
+    const total = st.reduce((a, x) => a + x.t, 0) || 0.5;
+    let acc = 0;
+    this.stages = st.map(x => { acc += x.t; return { end: acc / total, to: x.to, ball: x.ball }; });
+    this.holder = holder;
+    this.total = total;
+    this.dur = Math.max(0.05, total / speed);
+    return total;
   }
+  ev0: GEvent | null = null;
 
   private bg() {
     const c = document.createElement('canvas'); c.width = this.cv.width; c.height = this.cv.height;
@@ -258,17 +345,16 @@ export class Court {
     const bl = stg?.ball;
     if (bl && bl.kind === 'hold') {
       const hp = bl.pid != null ? this.pos.get(bl.pid) : undefined;
-      if (hp) { bx = hp.x + 0.9; by = hp.y - 0.6; this.holder = bl.pid; }
+      if (hp) { bx = hp.x + 0.9; by = hp.y - 0.6; }
       // dribleo: rebote suave
       h = Math.abs(Math.sin(now / 160)) * 0.6;
     } else if (bl && bl.kind === 'fly') {
-      this.holder = null;
       let tx = bl.to.x, ty = bl.to.y;
       if (bl.miss && lk > 0.85) { tx += Math.sin(now / 40) * 1.2; ty += Math.cos(now / 50) * 1.2; }
       bx = lerp(bl.from.x, tx, lk); by = lerp(bl.from.y, ty, lk); h = Math.sin(Math.PI * lk) * bl.arc;
     }
     this.ball = { x: bx, y: by };
-    if (this.flash && !this.flash.t && si === this.stages.length - 1 && lk > 0.9) this.flash.t = now;
+    if (this.flash && !this.flash.t && si === this.stages.length - 1 && lk > 0.92) this.flash.t = now;
     const r = s * (0.55 + h * 0.06);
     g.fillStyle = 'rgba(0,0,0,0.35)'; g.beginPath(); g.ellipse(this.X(bx) + h * s * 0.15, this.Y(by) + h * s * 0.25, s * 0.55, s * 0.35, 0, 0, Math.PI * 2); g.fill();
     const bg = g.createRadialGradient(this.X(bx) - r * 0.3, this.Y(by - h * 0.15) - r * 0.3, r * 0.1, this.X(bx), this.Y(by - h * 0.15), r);
@@ -277,10 +363,10 @@ export class Court {
     g.strokeStyle = 'rgba(40,15,0,0.6)'; g.lineWidth = Math.max(1, s * 0.08); g.beginPath(); g.moveTo(this.X(bx) - r, this.Y(by - h * 0.15)); g.lineTo(this.X(bx) + r, this.Y(by - h * 0.15)); g.stroke();
     // destello de puntos
     if (this.flash && this.flash.t && now - this.flash.t < 1400) {
-      const a = 1 - (now - this.flash.t) / 1400; const B = this.basket(this.ev?.team ?? 0);
+      const f = this.flash; const a = 1 - (now - f.t) / 1400;
       g.globalAlpha = Math.max(0, a); g.fillStyle = '#fff'; g.font = `900 ${s * 4}px Oswald, Impact, sans-serif`; g.textAlign = 'center';
-      g.strokeStyle = this.flash.color; g.lineWidth = s * 0.6; g.strokeText(this.flash.text, this.X(B.x - this.dir(this.ev?.team ?? 0) * 7), this.Y(B.y - 8 - (1 - a) * 4));
-      g.fillText(this.flash.text, this.X(B.x - this.dir(this.ev?.team ?? 0) * 7), this.Y(B.y - 8 - (1 - a) * 4)); g.globalAlpha = 1;
+      g.strokeStyle = f.color; g.lineWidth = s * 0.6; g.strokeText(f.text, this.X(f.x), this.Y(f.y - (1 - a) * 4));
+      g.fillText(f.text, this.X(f.x), this.Y(f.y - (1 - a) * 4)); g.globalAlpha = 1;
     }
   }
 }

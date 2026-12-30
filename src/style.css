@@ -199,3 +199,27 @@ table.t tr.cut2 td { border-bottom: 2px dashed rgba(255,255,255,.18); }
 .spin { display: inline-block; width: 16px; height: 16px; border: 2px solid rgba(255,255,255,.25); border-top-color: var(--acc); border-radius: 50%; animation: sp .7s linear infinite; }
 @keyframes sp { to { transform: rotate(360deg); } }
 .quarters td, .quarters th { text-align: center !important; }
+
+/* ---------- calendario mensual ---------- */
+.cal { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 6px; }
+.cal-h { font: 600 10.5px 'Inter'; letter-spacing: .1em; text-transform: uppercase; color: var(--mut2); text-align: center; padding: 4px 0; }
+.cal-c { min-height: 78px; border-radius: 10px; background: rgba(255,255,255,.025); border: 1px solid var(--line); padding: 6px 8px; overflow: hidden; }
+.cal-c.off { background: transparent; border-color: transparent; }
+.cal-c.has { background: rgba(255,255,255,.05); }
+.cal-c.home { background: color-mix(in srgb, var(--c1) 22%, transparent); }
+.cal-c.click:hover { border-color: rgba(255,255,255,.3); }
+.cal-n { font: 600 12px var(--cond); color: var(--mut); }
+
+/* ---------- gráfico del tope salarial ---------- */
+.capviz { position: relative; padding-top: 34px; margin: 6px 6px 4px; }
+.cv-bar { position: relative; height: 26px; border-radius: 8px; background: rgba(255,255,255,.04); overflow: hidden; border: 1px solid var(--line); }
+.cv-bar > i { position: absolute; top: 0; bottom: 0; }
+.cv-fill { position: absolute; inset: 0 auto 0 0; background: linear-gradient(90deg, color-mix(in srgb, var(--c1) 70%, transparent), var(--c1)); border-right: 3px solid #fff; }
+.cv-mk { position: absolute; top: 0; bottom: 0; width: 2px; transform: translateX(-1px); }
+.cv-you { position: absolute; top: 0; transform: translateX(-50%); white-space: nowrap; font-size: 12px; }
+.cv-you span { display: inline-block; background: #fff; color: #0b0e14; border-radius: 6px; padding: 3px 8px; position: relative; }
+.cv-you span::after { content: ''; position: absolute; left: 50%; bottom: -5px; transform: translateX(-50%); border: 5px solid transparent; border-bottom: 0; border-top-color: #fff; }
+.cv-labs { position: relative; margin-top: 6px; }
+.cv-lab { position: absolute; transform: translateX(-50%); text-align: center; white-space: nowrap; font-size: 11.5px; line-height: 1.2; padding-top: 4px; }
+.cv-lab::before { content: ''; position: absolute; top: -6px; left: 50%; height: 8px; width: 1px; background: rgba(255,255,255,.35); }
+.cv-lab b { display: block; } .cv-lab span { color: var(--mut); }

@@ -40,7 +40,7 @@ export function startLive(g: Game, side: number): LiveState {
       L.court?.destroy();
       L.court = new Court(cv, home, away);
       L.court.setLineups(m.lineups());
-      if (L.last) L.court.play(L.last, 0.01);
+      if (L.last) L.court.play(L.last, 100);
       if (!L.finished) schedule(L, 400);
       window.scrollTo(0, 0);
     },
@@ -62,17 +62,15 @@ function tick(L: LiveState) {
     if (L.seen >= m.events.length) { schedule(L, 0); return; }
   }
   const e = m.events[L.seen++];
-  const np = L.court?.isNewPoss(e) ?? false;
-  const base = e.kind === 'shot' ? (np ? 2.8 : 1.7) : e.kind === 'to' && np ? 1.7 : (DUR[e.kind] ?? 0.8);
+  const base = L.court ? L.court.play(e, L.speed) : (DUR[e.kind] ?? 0.8);
   const dur = base / L.speed;
-  const anim = dur * 0.88;
-  L.court?.play(e, anim);
+  const anim = dur;
   if (e.kind === 'end') { show(L, e); finish(L); return; }
   // el marcador, el texto y el jugada a jugada cambian cuando la pelota llega (no antes del tiro)
-  const land = e.kind === 'shot' || e.kind === 'ft' ? anim * 1000 : e.kind === 'reb' ? anim * 550 : 0;
+  const land = e.kind === 'shot' || e.kind === 'ft' ? anim * 970 : e.kind === 'reb' ? anim * 600 : 0;
   if (land > 30) window.setTimeout(() => { if (S.live === L) show(L, e); }, land); else show(L, e);
   // pausa automática en los finales de cuarto si el usuario lo prefiere
-  schedule(L, dur * 1000);
+  schedule(L, dur * 1000 + 90 / L.speed);
 }
 
 /** Muestra un evento en el marcador y el jugada a jugada (en orden) */
@@ -183,7 +181,7 @@ function simRest(L: LiveState, untilQuarterEnd: boolean) {
   for (const e of skipped) if (e.kind === 'period' || e.big || (e.kind === 'shot' && e.made)) { L.feed.unshift(e); }
   if (L.feed.length > 160) L.feed.length = 160;
   const last = skipped[skipped.length - 1] ?? L.last; L.last = last;
-  L.court?.setLineups(m.lineups()); if (last) L.court?.play(last, 0.2);
+  L.court?.setLineups(m.lineups()); if (last) L.court?.play(last, 50);
   update(L, last);
   if (m.done) finish(L); else schedule(L, 600);
 }

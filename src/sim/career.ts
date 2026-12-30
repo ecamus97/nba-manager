@@ -175,6 +175,9 @@ export function gameFinances(w: World, h: string, a: string, playoff: boolean) {
 export function taxDay(w: World) {
   const y = w.s.year; let pot = 0; const payers: string[] = [];
   for (const t of TEAMS) { const tax = luxuryTax(w.payroll(t.id, y), y); if (tax > 0) { const T = w.s.teams[t.id]; T.cash -= tax; T.fin['Impuesto de lujo'] = -tax; pot += tax; payers.push(t.id); } }
+  // piso salarial: quien queda por debajo paga la diferencia
+  const floor = capNums(y).minPay;
+  for (const t of TEAMS) { const pay = w.payroll(t.id, y); if (pay < floor) { const T = w.s.teams[t.id]; const d = Math.round((floor - pay) * 10) / 10; T.cash -= d; T.fin['Piso salarial (diferencia)'] = -d; if (w.isUser(t.id)) w.news(`💸 Terminaste bajo el piso salarial: pagas ${d.toFixed(1)} M$ de diferencia.`, 'board', t.id); } }
   const non = TEAMS.filter(t => !payers.includes(t.id));
   for (const t of non) { const T = w.s.teams[t.id]; const share = Math.round(pot / Math.max(1, non.length) * 10) / 10; T.cash += share; T.fin['Reparto del impuesto'] = share; }
 }

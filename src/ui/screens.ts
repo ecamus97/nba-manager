@@ -159,22 +159,23 @@ function gameCard(g: Game, today: boolean) {
     ${tag ? `<div class="lab" style="margin-bottom:8px">${tag}</div>` : ''}
     ${side(g.a, g.as, g.as > g.hs)}<div style="height:8px"></div>${side(g.h, g.hs, g.hs > g.as)}
     <div class="row" style="margin-top:12px">${g.played ? `<span class="tag green">Final${g.ot ? ` ${g.ot > 1 ? g.ot : ''}OT` : ''}</span><div class="grow"></div><button class="btn sm" data-a="box" data-g="${g.id}">Box score</button>`
-      : today ? `<span class="muted tiny">${T(g.h).abbr} ${Math.round(p * 100)} %</span><div class="grow"></div><button class="btn sm" data-a="liveAny" data-g="${g.id}">📺 Ver en vivo</button><button class="btn sm pri" data-a="simOne" data-g="${g.id}">⚡ Simular</button>`
+      : today && C().sim ? `<span class="muted tiny">${T(g.h).abbr} ${Math.round(p * 100)} %</span><div class="grow"></div><button class="btn sm" data-a="liveAny" data-g="${g.id}">📺 Ver en vivo</button><button class="btn sm pri" data-a="simOne" data-g="${g.id}">⚡ Simular</button>`
+      : today && (g.h === me() || g.a === me()) && !C().clubless ? `<span class="muted tiny">Tu partido de hoy</span><div class="grow"></div><button class="btn sm pri" data-a="playToday">Jugar ▸</button>`
         : `<span class="muted tiny">Pronóstico: ${T(g.h).abbr} ${Math.round(p * 100)} % · ${T(g.a).abbr} ${Math.round((1 - p) * 100)} %</span>`}</div></div>`;
 }
-function jornada() {
+function jornada(extra = '') {
   const W0 = w(); const s = W0.s;
-  if (!['regular', 'playin', 'playoffs'].includes(s.phase)) return head(seasonLabel(s.year), 'Jornada') + `<div class="card empty">${phaseBlurb()}. Los partidos vuelven con la nueva temporada.</div>`;
+  if (!['regular', 'playin', 'playoffs'].includes(s.phase)) return head(seasonLabel(s.year), 'Jornada', extra) + `<div class="card empty">${phaseBlurb()}. Los partidos vuelven con la nueva temporada.</div>`;
   const days = [...new Set(s.games.map(g => g.day))].sort((a, b) => a - b);
   let day = S.ui.jDay ?? s.day; if (!days.includes(day)) day = days.filter(d => d <= day).pop() ?? days[0];
   const idx = days.indexOf(day); const prev = days[idx - 1], next = days[idx + 1];
   const isToday = day === s.day;
   const list = (isToday ? [...todayGames(W0), ...s.games.filter(g => g.day === day && g.played)] : s.games.filter(g => g.day === day))
     .filter((g, i, arr) => arr.indexOf(g) === i).sort((a, b) => Number(a.played) - Number(b.played) || a.id - b.id);
-  const pending = isToday && list.some(g => !g.played);
+  const pending = isToday && list.some(g => !g.played) && C().sim;
   const nav = `<div class="row" style="gap:8px">${prev != null ? `<button class="btn" data-a="jDay" data-v="${prev}">◀</button>` : ''}<div style="text-align:center;min-width:180px"><div class="lab">${isToday ? 'Hoy' : day < s.day ? 'Jugada' : 'Próxima'}</div><div class="cond" style="font-size:20px">${dayLabel(s.year, day)}</div></div>${next != null ? `<button class="btn" data-a="jDay" data-v="${next}">▶</button>` : ''}${!isToday ? `<button class="btn sm" data-a="jDay" data-v="${s.day}">Ir a hoy</button>` : ''}</div>`;
   const acts = pending ? `<button class="btn pri" data-a="advance">Simular el resto de la jornada</button>` : day > s.day && s.phase === 'regular' ? `<button class="btn pri" data-a="simToDay" data-day="${day}">Simular hasta esta fecha</button>` : '';
-  return head(`${seasonLabel(s.year)} · ${PHASE_NAME[s.phase]}`, 'Jornada', nav)
+  return head(`${seasonLabel(s.year)} · ${PHASE_NAME[s.phase]}`, 'Jornada', `<div class="row" style="gap:12px">${extra}${nav}</div>`)
     + `<div class="row" style="margin-bottom:12px"><span class="muted">${list.length} partido${list.length === 1 ? '' : 's'}${isToday ? ` · ${list.filter(g => g.played).length} jugados` : ''}</span><div class="grow"></div>${acts}</div>`
     + (list.length ? `<div class="grid g3">${list.map(g => gameCard(g, isToday)).join('')}</div>` : '<div class="card empty">No hay partidos este día.</div>');
 }
@@ -281,19 +282,46 @@ function rotation() {
 function schedule() {
   const W0 = w(); const team = me(); const s = W0.s;
   const tab = tabv('schedTab', C().clubless ? 'today' : 'mine');
-  let body = '';
-  if (tab === 'mine' && !C().clubless) {
-    const gs = s.games.filter(g => g.h === team || g.a === team).sort((a, b) => a.day - b.day);
-    const months = new Map<string, Game[]>();
-    for (const g of gs) { const d = dayDate(s.year, g.day); const k = d.toLocaleDateString('es-CL', { month: 'long', year: 'numeric', timeZone: 'UTC' }); if (!months.has(k)) months.set(k, []); months.get(k)!.push(g); }
-    body = [...months].map(([m, list]) => `<div class="card" style="margin-bottom:12px"><h3>${esc(m)}</h3><div class="grid" style="grid-template-columns:repeat(auto-fill,minmax(210px,1fr));gap:8px">${list.map(g => {
+  const tabsH = tabs('schedTab', C().clubless ? [['today', 'Jornada']] : [['mine', 'Mi calendario'], ['today', 'Jornada']], 'mine');
+  if (tab !== 'mine' || C().clubless) return jornada(tabsH);
+  const gs = s.games.filter(g => g.h === team || g.a === team);
+  const byDay = new Map(gs.map(g => [g.day, g]));
+  // meses de la temporada (octubre a junio)
+  const months: { y: number; m: number }[] = [];
+  const first = dayDate(s.year, 0), lastDay = Math.max(...s.games.map(g => g.day), s.day);
+  const last = dayDate(s.year, lastDay);
+  for (let d = new Date(Date.UTC(first.getUTCFullYear(), first.getUTCMonth(), 1)); d <= last; d = new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth() + 1, 1))) months.push({ y: d.getUTCFullYear(), m: d.getUTCMonth() });
+  const today = dayDate(s.year, Math.min(s.day, lastDay));
+  let mi = S.ui.calM ?? months.findIndex(x => x.y === today.getUTCFullYear() && x.m === today.getUTCMonth());
+  if (mi < 0 || mi >= months.length) mi = 0;
+  const { y, m } = months[mi];
+  const start = Date.UTC(y, m, 1), dim = new Date(Date.UTC(y, m + 1, 0)).getUTCDate();
+  const lead = (new Date(start).getUTCDay() + 6) % 7; // lunes primero
+  const day0 = Date.UTC(first.getUTCFullYear(), first.getUTCMonth(), first.getUTCDate());
+  const mGames = gs.filter(g => { const dd = dayDate(s.year, g.day); return dd.getUTCFullYear() === y && dd.getUTCMonth() === m; });
+  const mw = mGames.filter(g => g.played && (g.hs > g.as) === (g.h === team)).length, ml = mGames.filter(g => g.played).length - mw;
+  const cells: string[] = [];
+  for (let i = 0; i < lead; i++) cells.push('<div class="cal-c off"></div>');
+  for (let dn = 1; dn <= dim; dn++) {
+    const gd = Math.round((Date.UTC(y, m, dn) - day0) / 864e5);
+    const g = byDay.get(gd); const isToday = gd === s.day && ['regular', 'playin', 'playoffs'].includes(s.phase);
+    let inner = '';
+    if (g) {
       const home = g.h === team, opp = home ? g.a : g.h; const won = g.played && (g.hs > g.as) === home;
-      return `<div class="card flat ${g.played ? 'click' : ''}" ${g.played ? `data-a="box" data-g="${g.id}"` : ''} style="padding:10px;${g.day === s.day && !g.played ? 'outline:2px solid var(--acc)' : ''}">
-        <div class="row"><span class="muted tiny" style="width:52px">${dayLabel(s.year, g.day).replace(/ \d{4}$/, '')}</span>${badge(opp, 26)}<div class="grow"><div class="small"><span class="muted">${home ? 'vs' : '@'}</span> <b>${esc(T(opp).name)}</b></div>
-        <div class="tiny ${g.played ? (won ? 'good' : 'bad') : 'muted'}">${g.played ? `${won ? 'G' : 'P'} ${home ? g.hs : g.as}-${home ? g.as : g.hs}${g.ot ? ' OT' : ''}` : g.kind === 'po' ? 'Playoffs' : g.kind === 'playin' ? 'Play-in' : recStr(opp)}</div></div></div></div>`;
-    }).join('')}</div></div>`).join('');
-  } else body = todayCard();
-  return head('Calendario', tab === 'mine' ? 'Tus partidos' : 'La jornada', tabs('schedTab', C().clubless ? [['today', 'Jornada']] : [['mine', 'Mi equipo'], ['today', 'Jornada']], 'mine')) + body;
+      inner = `<div class="row" style="gap:6px;margin-top:4px">${badge(opp, 30)}<div style="min-width:0"><div class="tiny muted">${home ? 'vs' : '@'} ${T(opp).abbr}${g.kind === 'po' ? ' · PO' : g.kind === 'playin' ? ' · PI' : ''}</div>${g.played ? `<b class="${won ? 'good' : 'bad'}" style="font-size:12.5px">${won ? 'G' : 'P'} ${home ? g.hs : g.as}-${home ? g.as : g.hs}${g.ot ? ' OT' : ''}</b>` : `<span class="tiny muted">${recStr(opp)}</span>`}</div></div>`;
+    }
+    const act = g ? (g.played ? `data-a="box" data-g="${g.id}"` : isToday ? 'data-a="playToday"' : '') : '';
+    cells.push(`<div class="cal-c ${g ? 'has' : ''} ${act ? 'click' : ''} ${g && !g.played ? (g.h === team ? 'home' : 'away') : ''}" ${act} style="${isToday ? 'outline:2px solid var(--acc);' : ''}${g?.played ? `border-left:3px solid ${(g.hs > g.as) === (g.h === team) ? 'var(--good)' : 'var(--bad)'}` : ''}"><div class="cal-n">${dn}</div>${inner}</div>`);
+  }
+  const monthName = new Date(start).toLocaleDateString('es-CL', { month: 'long', year: 'numeric', timeZone: 'UTC' });
+  const home = gs.filter(g => g.h === team && g.kind === 'reg'), rest = gs.filter(g => !g.played && g.kind === 'reg');
+  const next = gs.filter(g => !g.played).sort((a, b) => a.day - b.day).slice(0, 5);
+  return head('Calendario', 'Tus partidos', tabsH)
+    + `<div class="grid g-hero"><div class="card"><div class="ttl">${mi > 0 ? `<button class="btn sm" data-a="calM" data-v="${mi - 1}">◀</button>` : ''}<h3 style="flex:1;text-align:center;font-size:18px;color:var(--tx)">${esc(monthName)}</h3>${mi < months.length - 1 ? `<button class="btn sm" data-a="calM" data-v="${mi + 1}">▶</button>` : ''}</div>
+      <div class="cal">${['Lun', 'Mar', 'Mié', 'Jue', 'Vie', 'Sáb', 'Dom'].map(d => `<div class="cal-h">${d}</div>`).join('')}${cells.join('')}</div>
+      <div class="row small muted" style="margin-top:10px;gap:16px"><span>${mGames.length} partidos este mes${mw + ml ? ` · ${mw}-${ml}` : ''}</span><span>▮ <span class="good">ganado</span> / <span class="bad">perdido</span></span><span>El recuadro marca hoy</span></div></div>
+      <div class="col"><div class="card"><h3>Próximos partidos</h3>${next.map(g => { const hm = g.h === team, opp = hm ? g.a : g.h; return `<div class="row small" style="padding:6px 0;border-bottom:1px solid var(--line)"><span class="muted" style="width:56px">${dayLabel(s.year, g.day).replace(/ \d{4}$/, '')}</span>${badge(opp, 22)}<span class="grow">${hm ? 'vs' : '@'} ${esc(T(opp).name)}</span><span class="muted">${Math.round(winProb(team, opp, hm) * 100)} %</span></div>`; }).join('') || '<div class="muted small">No quedan partidos.</div>'}</div>
+        <div class="card"><h3>Temporada</h3><div class="row small" style="justify-content:space-between;padding:4px 0"><span>Local</span><b>${W0.s.teams[team].hw}-${W0.s.teams[team].hl}</b></div><div class="row small" style="justify-content:space-between;padding:4px 0"><span>Visita</span><b>${W0.s.teams[team].w - W0.s.teams[team].hw}-${W0.s.teams[team].l - W0.s.teams[team].hl}</b></div><div class="row small" style="justify-content:space-between;padding:4px 0"><span>Partidos por jugar</span><b>${rest.length} (${rest.filter(g => g.h === team).length} de local)</b></div><div class="row small" style="justify-content:space-between;padding:4px 0"><span>Partidos de local en total</span><b>${home.length}</b></div></div></div></div>`;
 }
 
 // ======================= CLASIFICACIÓN =======================
@@ -499,8 +527,24 @@ function finances() {
   const W0 = w(); const s = W0.s; const team = me(); const TS = s.teams[team]; const t = T(team);
   const y = capYear(); const cn = capNums(y); const pay = W0.payroll(team, y);
   const tax = luxuryTax(pay, y);
-  const scale = Math.max(cn.apron2 * 1.12, pay * 1.05);
-  const mk = (v: number, l: string, up = false) => `<div class="mk${up ? ' up' : ''}" style="left:${(v / scale * 100).toFixed(1)}%"><span>${l} ${money(v)}</span></div>`;
+  const lo = Math.min(cn.minPay * 0.85, pay * 0.95), hi = Math.max(cn.apron2 * 1.08, pay * 1.04);
+  const X = (v: number) => Math.max(0, Math.min(100, (v - lo) / (hi - lo) * 100));
+  const TH: [string, number, string, string][] = [
+    ['Piso', cn.minPay, '#64748b', 'Mínimo que hay que gastar. Si terminas la temporada regular por debajo, pagas la diferencia igual.'],
+    ['Tope', cn.cap, '#34d399', 'Bajo el tope, el espacio libre sirve para fichar agentes libres. Sobre él: solo excepción de nivel medio, mínimos y derechos Bird.'],
+    ['Impuesto', cn.tax, '#fbbf24', 'Sobre esta línea pagas impuesto de lujo al final de la temporada regular, en tramos cada vez más caros.'],
+    ['1.er apron', cn.apron1, '#fb923c', `La excepción de nivel medio baja a ${money(cn.tmle)} y en traspasos solo recibes hasta 110 % de lo que envías.`],
+    ['2.º apron', cn.apron2, '#f87171', 'Sin excepción de nivel medio y en traspasos no puedes recibir más sueldo del que mandas.'],
+  ];
+  // etiquetas bajo la barra en carriles para que no se encimen
+  const lanes: number[] = []; const lab = TH.map(([n, v]) => { const x = X(v); let ln = 0; while (lanes[ln] != null && x - lanes[ln] < 11) ln++; lanes[ln] = x; return { n, v, x, ln }; });
+  const zones = [lo, ...TH.map(t => t[1]), hi].map((v, i, arr) => i < arr.length - 1 ? `<i style="left:${X(v)}%;width:${X(arr[i + 1]) - X(v)}%;background:${['#64748b', '#34d399', '#60a5fa', '#fbbf24', '#fb923c', '#f87171'][i]}33"></i>` : '').join('');
+  const capViz = `<div class="capviz">
+      <div class="cv-you" style="left:${X(pay)}%"><span>Tu planilla <b>${money(pay)}</b></span></div>
+      <div class="cv-bar">${zones}<div class="cv-fill" style="width:${X(pay)}%"></div>${TH.map(([, v, c]) => `<div class="cv-mk" style="left:${X(v)}%;background:${c}"></div>`).join('')}</div>
+      <div class="cv-labs" style="height:${(Math.max(...lab.map(l => l.ln)) + 1) * 34}px">${lab.map(l => `<div class="cv-lab" style="left:${l.x}%;top:${l.ln * 34}px"><b>${l.n}</b><span>${money(l.v)}</span></div>`).join('')}</div>
+    </div>
+    <div class="grid" style="grid-template-columns:repeat(auto-fit,minmax(190px,1fr));gap:10px;margin-top:6px">${TH.map(([n, v, c, txt]) => { const dlt = pay - v; const above = dlt > 0; return `<div class="card flat" style="padding:12px;border-top:3px solid ${c}"><div class="row"><b class="cond" style="font-size:16px">${n}</b><div class="grow"></div><b>${money(v)}</b></div><div class="small ${n === 'Piso' ? (above ? 'good' : 'bad') : above ? 'bad' : 'good'}" style="margin:4px 0 6px;font-weight:700">${above ? `Estás ${money(dlt)} sobre` : `Te faltan ${money(-dlt)} para llegar`}</div><div class="tiny muted" style="line-height:1.45">${txt}</div></div>`; }).join('')}</div>`;
   const ros = W0.roster(team).sort((a, b) => salaryOf(b, y) - salaryOf(a, y));
   const est = ticketEstimate(W0, team, TS.ticket);
   const fin = Object.entries(TS.fin).filter(([k]) => !['asistencia', 'partidosLocal', 'mleUsed'].includes(k));
@@ -509,8 +553,8 @@ function finances() {
   const avgAtt = TS.fin.partidosLocal ? Math.round(TS.fin.asistencia / TS.fin.partidosLocal) : 0;
   return `${head('Finanzas', `${esc(t.city)} ${esc(t.name)}`, `<span class="pill">💰 Caja: <b>${money(TS.cash)}</b></span>`)}
     <div class="card" style="margin-bottom:14px"><div class="ttl"><h3>Tope salarial ${seasonLabel(y)}</h3><div class="grow"></div><span class="pill">Planilla <b>${money(pay)}</b></span>${tax > 0 ? `<span class="pill bad">Impuesto de lujo estimado: <b>${money(tax)}</b></span>` : '<span class="pill good">Sin impuesto de lujo</span>'}</div>
-      <div class="cap-bar" style="margin-bottom:26px"><i style="width:${Math.min(100, pay / scale * 100).toFixed(1)}%"></i>${mk(cn.cap, 'Tope', true)}${mk(cn.tax, 'Impuesto')}${mk(cn.apron1, '1.er apron', true)}${mk(cn.apron2, '2.º apron')}</div>
-      <p class="muted small">Piso salarial ${money(cn.minPay)} · excepción de nivel medio ${money(cn.mle)} (${money(cn.tmle)} si quedas entre los aprons) · salario máximo según años de experiencia: 25/30/35 % del tope.</p></div>
+      ${capViz}
+      <p class="muted small" style="margin:12px 0 0">Excepción de nivel medio: ${money(cn.mle)} (una por verano, si quedas bajo el 1.er apron) · salario máximo según años de experiencia: 25 / 30 / 35 % del tope · todos los montos suben 5 % por temporada.</p></div>
     <div class="grid g-hero">
       <div class="card"><h3>Contratos</h3><div class="scroll"><table class="t"><thead><tr><th>Jugador</th><th>Niv</th>${[0, 1, 2, 3, 4].map(i => `<th class="n">${seasonLabel(y + i)}</th>`).join('')}</tr></thead><tbody>${ros.map(p => `<tr><td>${pname(p)}${p.contract?.rookie ? ' <span class="tag blue">Novato</span>' : ''}</td><td>${ovr(p.ovr)}</td>${[0, 1, 2, 3, 4].map(i => { const v = p.contract ? p.contract.sal[y + i - p.contract.start] : 0; return `<td class="n">${v ? money(v) : ''}</td>`; }).join('')}</tr>`).join('')}
         <tr><td><b>Total</b></td><td></td>${[0, 1, 2, 3, 4].map(i => `<td class="n"><b>${money(W0.payroll(team, y + i))}</b></td>`).join('')}</tr></tbody></table></div></div>
@@ -786,6 +830,7 @@ export const screenActions: Record<string, Act> = {
   },
   liveAny: d => { const W0 = w(); const g = W0.s.games.find(x => x.id === +d.g!)!; S.live = startLive(g, C().sim ? -1 : W0.follows(g.a) && !W0.follows(g.h) ? 1 : 0); render(); },
   jDay: d => { S.ui.jDay = +d.v!; render(); },
+  calM: d => { S.ui.calM = +d.v!; render(); },
   mvY: d => { S.ui.mvY = +d.value!; render(); },
 };
 void finishGame; void simUntil; void strengthRank;
