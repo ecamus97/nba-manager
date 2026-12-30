@@ -42,11 +42,21 @@ export function makeObjectives(w: World): Objective[] {
   const c = career(w); if (c.sim || c.clubless) return [];
   const r = strengthRank(w, c.team); const out: Objective[] = [];
   const t = TEAM[c.team];
-  if (r <= 3) { out.push({ text: 'Llegar a las Finales de la NBA', kind: 'round', target: 4, prio: 1 }); out.push({ text: 'Ganar 55 partidos', kind: 'wins', target: 55, prio: 2 }); }
-  else if (r <= 8) { out.push({ text: 'Ganar al menos una serie de playoffs', kind: 'round', target: 2, prio: 1 }); out.push({ text: 'Ganar 48 partidos', kind: 'wins', target: 48, prio: 2 }); }
-  else if (r <= 16) { out.push({ text: 'Clasificar a los playoffs (directo o por el play-in)', kind: 'playoffs', target: 1, prio: 1 }); out.push({ text: 'Ganar 42 partidos', kind: 'wins', target: 42, prio: 2 }); }
-  else if (r <= 23) { out.push({ text: 'Llegar al play-in', kind: 'playin', target: 10, prio: 1 }); out.push({ text: 'Ganar 34 partidos', kind: 'wins', target: 34, prio: 3 }); }
-  else { out.push({ text: 'Ganar 25 partidos', kind: 'wins', target: 25, prio: 2 }); }
+  // posición real dentro de su conferencia y distancia con los mejores (los objetivos se ajustan cuando hay varios parejos)
+  const str = (id: string) => w.strength(id);
+  const conf = TEAMS.filter(x => x.conf === t.conf).map(x => x.id).sort((a, b) => str(b) - str(a));
+  const cr = conf.indexOf(c.team) + 1;
+  const all = TEAMS.map(x => x.id).sort((a, b) => str(b) - str(a));
+  const mine = str(c.team), lead = mine - str(all[r === 1 ? 1 : 0]); // >0 si es el mejor por esa diferencia
+  const avg = TEAMS.reduce((a2, x) => a2 + str(x.id), 0) / TEAMS.length;
+  const expW = Math.round(82 / (1 + Math.exp(-(mine - avg) * 0.2)));
+  const winsGoal = (prio: Prio) => out.push({ text: `Ganar ${Math.max(20, expW - 3)} partidos`, kind: 'wins', target: Math.max(20, expW - 3), prio });
+  if (r === 1 && lead >= 2) { out.push({ text: 'Llegar a las Finales de la NBA', kind: 'round', target: 4, prio: 1 }); winsGoal(2); }
+  else if (cr === 1 || (r <= 3 && mine - str(all[0]) > -1.5)) { out.push({ text: 'Llegar a la final de conferencia', kind: 'round', target: 3, prio: 1 }); winsGoal(2); }
+  else if (cr <= 4) { out.push({ text: 'Ganar al menos una serie de playoffs', kind: 'round', target: 2, prio: 1 }); winsGoal(2); }
+  else if (cr <= 8) { out.push({ text: 'Clasificar a los playoffs (directo o por el play-in)', kind: 'playoffs', target: 1, prio: 1 }); winsGoal(2); }
+  else if (cr <= 11) { out.push({ text: 'Llegar al play-in', kind: 'playin', target: 10, prio: 1 }); winsGoal(3); }
+  else winsGoal(2);
   out.push({ text: r >= 18 ? 'Desarrollar a los jóvenes: 3 jugadores de 23 años o menos con 1.200 minutos o más' : 'Darle minutos a los jóvenes: 2 jugadores de 23 años o menos con 800 minutos o más', kind: 'youth', target: r >= 18 ? 3 : 2, prio: r >= 18 ? 1 : 3 });
   out.push(t.market >= 4 || r <= 6 ? { text: 'No superar el segundo apron', kind: 'tax', target: 2, prio: 2 } : { text: 'No pagar impuesto de lujo', kind: 'tax', target: 1, prio: 2 });
   return out;
